@@ -18,16 +18,25 @@ import {
 } from 'lucide-react';
 import { MusicTrack, Language } from '../types';
 import {
+  DEFAULT_TRACKS,
   detectTrackPlatform,
   getSpotifyEmbedUrl,
   getYouTubeEmbedUrl,
   LOCAL_IMAGES,
 } from '../data/defaults';
 import { ResilientImage } from './ResilientImage';
+import {
+  deleteTrack,
+  ensureDefaultTracksSeededIfEmpty,
+  restoreMissingDefaultTracks,
+  saveTrack,
+} from '../lib/store';
 
 interface MusicPlayerProps {
   tracks: MusicTrack[];
   lang: Language;
+  isAdmin?: boolean;
+  onReloadTracks?: () => Promise<void>;
   onToast: (msg: string) => void;
 }
 
@@ -67,7 +76,13 @@ function loadInitialPlaylists(): UserPlaylist[] {
   return [];
 }
 
-export function MusicPlayer({ tracks, lang, onToast }: MusicPlayerProps) {
+export function MusicPlayer({
+  tracks,
+  lang,
+  isAdmin = false,
+  onReloadTracks,
+  onToast,
+}: MusicPlayerProps) {
   const [userPlaylists, setUserPlaylists] = useState<UserPlaylist[]>(loadInitialPlaylists);
   // Which playlist is currently playing vs. which tab the user is browsing inside the drawer
   const [playingPlaylistId, setPlayingPlaylistId] = useState<string>('default');
@@ -130,6 +145,16 @@ export function MusicPlayer({ tracks, lang, onToast }: MusicPlayerProps) {
   const [newArtist, setNewArtist] = useState('');
   const [newUrl, setNewUrl] = useState('');
   const [addingTrack, setAddingTrack] = useState(false);
+  const [savingDefaultTrack, setSavingDefaultTrack] = useState(false);
+
+  // Admin inline edit / delete for default web tracks
+  const [editingDefaultTrack, setEditingDefaultTrack] = useState<MusicTrack | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editArtist, setEditArtist] = useState('');
+  const [editUrl, setEditUrl] = useState('');
+  const [savingEditTrack, setSavingEditTrack] = useState(false);
+  const [confirmDeleteDefaultTrackId, setConfirmDeleteDefaultTrackId] = useState<string | null>(null);
+  const [restoringDefaults, setRestoringDefaults] = useState(false);
 
   // Create / rename / delete playlist UI state
   const [creatingPlaylist, setCreatingPlaylist] = useState(false);
@@ -143,7 +168,45 @@ export function MusicPlayer({ tracks, lang, onToast }: MusicPlayerProps) {
   const ytIframeRef = useRef<HTMLIFrameElement | null>(null);
   const shouldAutoPlayRef = useRef(false);
   const scReadyRef = useRef(false);
+  const autoRestoringRef = useRef(false);
   const currentTrack = activeTracks[currentIndex] || activeTracks[0] || tracks[0];
+
+  const missingDefaultCount = useMemo(
+    () =>
+      DEFAULT_TRACKS.filter(
+        (d) => !tracks.some((t) => t.id === d.id || t.sourceUrl === d.sourceUrl)
+      ).length,
+    [tracks]
+  );
+
+  // One-time auto-heal: if Firestore only has newly added custom track(s) because DEFAULT_TRACKS
+  // were never seeded before the first write, restore all missing default tracks automatically.
+  useEffect(() => {
+    if (!isAdmin || autoRestoringRef.current || missingDefaultCount === 0) return;
+    const hasAnyDefaultId = tracks.some((t) => DEFAULT_TRACKS.some((d) => d.id === t.id));
+    if (tracks.length === 0 || hasAnyDefaultId) return;
+    try {
+      if (sessionStorage.getItem('babjxoxo_auto_restored_tracks_v1') === '1') return;
+      sessionStorage.setItem('babjxoxo_auto_restored_tracks_v1', '1');
+    } catch {
+      // ignore storage errors
+    }
+    autoRestoringRef.current = true;
+    restoreMissingDefaultTracks()
+      .then(async (count) => {
+        if (count > 0) {
+          await onReloadTracks?.();
+          onToast(
+            lang === 'vi'
+              ? `Đã khôi phục ${count} bài hát mặc định!`
+              : `Restored ${count} default tracks!`
+          );
+        }
+      })
+      .catch(() => {
+        autoRestoringRef.current = false;
+      });
+  }, [isAdmin, missingDefaultCount, tracks, onReloadTracks, onToast, lang]);
 
   const effectiveVolume = muted ? 0 : volume;
 
@@ -402,7 +465,7 @@ export function MusicPlayer({ tracks, lang, onToast }: MusicPlayerProps) {
     onToast(lang === 'vi' ? 'Đã xóa playlist.' : 'Playlist deleted.');
   };
 
-  const handleAddTrackToPlaylist = (e: React.FormEvent) => {
+  const handleAddTrackToPlaylist = async (e: React.FormEvent) => {
     e.preventDefault();
     const title = newTitle.trim();
     const sourceUrl = newUrl.trim();
@@ -418,9 +481,53 @@ export function MusicPlayer({ tracks, lang, onToast }: MusicPlayerProps) {
       return;
     }
 
-    // If user is on the default tab, create a personal playlist automatically
-    let targetId = viewedPlaylistId;
     const platform = detectTrackPlatform(sourceUrl);
+
+    // Admin adding on the Default tab saves directly to Firestore so all visitors hear it
+    if (isAdmin && viewedPlaylistId === 'default') {
+      setSavingDefaultTrack(true);
+      try {
+        await ensureDefaultTracksSeededIfEmpty();
+        const nextOrder =
+          tracks.reduce((max, t) => Math.max(max, Number(t.order || 0)), 0) + 1;
+        await saveTrack({
+          title: title.slice(0, 120),
+          artist: newArtist.trim().slice(0, 80) || 'SoundCloud',
+          sourceUrl,
+          platform,
+          coverUrl: LOCAL_IMAGES.musicVinyl,
+          order: nextOrder,
+        });
+        const newIdx = tracks.length;
+        await onReloadTracks?.();
+        setNewTitle('');
+        setNewArtist('');
+        setNewUrl('');
+        setAddingTrack(false);
+        shouldAutoPlayRef.current = true;
+        setPlayingPlaylistId('default');
+        setCurrentIndex(newIdx);
+        setIsPlaying(true);
+        setExpanded(true);
+        onToast(
+          lang === 'vi'
+            ? 'Đã thêm bài hát vào nhạc mặc định của web!'
+            : 'Added track to web default playlist!'
+        );
+      } catch {
+        onToast(
+          lang === 'vi'
+            ? 'Không thể lưu bài hát vào nhạc mặc định.'
+            : 'Could not save track to default playlist.'
+        );
+      } finally {
+        setSavingDefaultTrack(false);
+      }
+      return;
+    }
+
+    // If visitor is on the default tab, create/use a personal localStorage playlist
+    let targetId = viewedPlaylistId;
     const createdTrack: MusicTrack = {
       id: `local-${Date.now().toString(36)}`,
       title: title.slice(0, 120),
@@ -471,6 +578,97 @@ export function MusicPlayer({ tracks, lang, onToast }: MusicPlayerProps) {
     setIsPlaying(true);
     setExpanded(true);
     onToast(lang === 'vi' ? 'Đã thêm bài hát vào playlist của bạn.' : 'Added to your playlist.');
+  };
+
+  const handleStartEditDefaultTrack = (track: MusicTrack) => {
+    setAddingTrack(false);
+    setCreatingPlaylist(false);
+    setEditingDefaultTrack(track);
+    setEditTitle(track.title);
+    setEditArtist(track.artist || '');
+    setEditUrl(track.sourceUrl);
+  };
+
+  const handleSaveEditDefaultTrack = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingDefaultTrack) return;
+    const title = editTitle.trim();
+    const sourceUrl = editUrl.trim();
+    if (!title || !sourceUrl) return;
+    try {
+      const parsed = new URL(sourceUrl);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        onToast(lang === 'vi' ? 'Chỉ chấp nhận liên kết https/http.' : 'Only https/http URLs allowed.');
+        return;
+      }
+    } catch {
+      onToast(lang === 'vi' ? 'Liên kết không hợp lệ.' : 'Invalid URL.');
+      return;
+    }
+
+    setSavingEditTrack(true);
+    try {
+      await ensureDefaultTracksSeededIfEmpty();
+      await saveTrack(
+        {
+          title: title.slice(0, 120),
+          artist: editArtist.trim().slice(0, 80) || 'SoundCloud',
+          sourceUrl,
+          platform: detectTrackPlatform(sourceUrl),
+          coverUrl: editingDefaultTrack.coverUrl || LOCAL_IMAGES.musicVinyl,
+          order: editingDefaultTrack.order ?? 1,
+        },
+        editingDefaultTrack.id
+      );
+      await onReloadTracks?.();
+      setEditingDefaultTrack(null);
+      onToast(lang === 'vi' ? 'Đã cập nhật bài hát mặc định!' : 'Default track updated!');
+    } catch {
+      onToast(lang === 'vi' ? 'Không thể cập nhật bài hát.' : 'Could not update track.');
+    } finally {
+      setSavingEditTrack(false);
+    }
+  };
+
+  const handleDeleteDefaultTrack = async (trackId: string) => {
+    if (confirmDeleteDefaultTrackId !== trackId) {
+      setConfirmDeleteDefaultTrackId(trackId);
+      setTimeout(() => {
+        setConfirmDeleteDefaultTrackId((cur) => (cur === trackId ? null : cur));
+      }, 3500);
+      return;
+    }
+    try {
+      await ensureDefaultTracksSeededIfEmpty();
+      await deleteTrack(trackId);
+      setConfirmDeleteDefaultTrackId(null);
+      if (editingDefaultTrack?.id === trackId) setEditingDefaultTrack(null);
+      await onReloadTracks?.();
+      onToast(lang === 'vi' ? 'Đã xóa bài hát khỏi nhạc mặc định.' : 'Removed from default playlist.');
+    } catch {
+      onToast(lang === 'vi' ? 'Không thể xóa bài hát.' : 'Could not delete track.');
+    }
+  };
+
+  const handleRestoreDefaults = async () => {
+    setRestoringDefaults(true);
+    try {
+      const count = await restoreMissingDefaultTracks();
+      await onReloadTracks?.();
+      onToast(
+        count > 0
+          ? lang === 'vi'
+            ? `Đã khôi phục ${count} bài hát mặc định!`
+            : `Restored ${count} default tracks!`
+          : lang === 'vi'
+          ? 'Tất cả bài mặc định đã có sẵn.'
+          : 'All default tracks are already present.'
+      );
+    } catch {
+      onToast(lang === 'vi' ? 'Không thể khôi phục bài mặc định.' : 'Could not restore default tracks.');
+    } finally {
+      setRestoringDefaults(false);
+    }
   };
 
   const handleSaveDefaultTrackToPlaylist = (track: MusicTrack) => {
@@ -753,6 +951,8 @@ export function MusicPlayer({ tracks, lang, onToast }: MusicPlayerProps) {
                       setViewedPlaylistId('default');
                       setAddingTrack(false);
                       setRenamingPlaylistId(null);
+                      setEditingDefaultTrack(null);
+                      setConfirmDeleteDefaultTrackId(null);
                     }}
                     className={`px-2.5 py-1 text-[11px] font-medium rounded-lg border whitespace-nowrap shrink-0 transition-colors ${
                       viewedPlaylistId === 'default'
@@ -770,6 +970,8 @@ export function MusicPlayer({ tracks, lang, onToast }: MusicPlayerProps) {
                         setViewedPlaylistId(pl.id);
                         setAddingTrack(false);
                         setRenamingPlaylistId(null);
+                        setEditingDefaultTrack(null);
+                        setConfirmDeleteDefaultTrackId(null);
                       }}
                       className={`px-2.5 py-1 text-[11px] font-medium rounded-lg border whitespace-nowrap shrink-0 transition-colors ${
                         viewedPlaylistId === pl.id
@@ -786,6 +988,7 @@ export function MusicPlayer({ tracks, lang, onToast }: MusicPlayerProps) {
                       setCreatingPlaylist((c) => !c);
                       setAddingTrack(false);
                       setRenamingPlaylistId(null);
+                      setEditingDefaultTrack(null);
                     }}
                     className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-lg border border-dashed border-[#B5B5B5] dark:border-[#4A4A4A] text-[#555555] dark:text-[#CCCCCC] hover:text-[#111111] dark:hover:text-[#F5F5F5] whitespace-nowrap shrink-0"
                   >
@@ -898,16 +1101,56 @@ export function MusicPlayer({ tracks, lang, onToast }: MusicPlayerProps) {
                     onClick={() => {
                       setAddingTrack((a) => !a);
                       setCreatingPlaylist(false);
+                      setEditingDefaultTrack(null);
                     }}
                     className="inline-flex items-center gap-1 text-xs text-[#777777] dark:text-[#A0A0A0] hover:text-[#111111] dark:hover:text-[#F5F5F5] transition-colors shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>{lang === 'vi' ? 'Thêm nhạc' : 'Add track'}</span>
+                    <span>
+                      {isAdmin && !viewedPlaylist
+                        ? lang === 'vi'
+                          ? 'Thêm mặc định'
+                          : 'Add default'
+                        : lang === 'vi'
+                        ? 'Thêm nhạc'
+                        : 'Add track'}
+                    </span>
                   </button>
                 </div>
 
+                {isAdmin && !viewedPlaylist && missingDefaultCount > 0 && (
+                  <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#F5F5F5] dark:bg-[#0A0A0A] border border-[#E5E5E5] dark:border-[#2B2B2B]">
+                    <span className="text-[11px] text-[#666666] dark:text-[#A0A0A0] truncate">
+                      {lang === 'vi'
+                        ? `Thiếu ${missingDefaultCount} bài mặc định gốc`
+                        : `Missing ${missingDefaultCount} default tracks`}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={restoringDefaults}
+                      onClick={handleRestoreDefaults}
+                      className="text-[11px] font-medium underline underline-offset-2 text-[#111111] dark:text-[#F5F5F5] shrink-0 disabled:opacity-50"
+                    >
+                      {restoringDefaults
+                        ? lang === 'vi'
+                          ? 'Đang khôi phục...'
+                          : 'Restoring...'
+                        : lang === 'vi'
+                        ? 'Khôi phục'
+                        : 'Restore'}
+                    </button>
+                  </div>
+                )}
+
                 {addingTrack && (
                   <form onSubmit={handleAddTrackToPlaylist} className="space-y-2 p-2.5 rounded-xl bg-[#F5F5F5] dark:bg-[#0A0A0A]">
+                    {isAdmin && !viewedPlaylist && (
+                      <p className="text-[11px] text-[#666666] dark:text-[#A0A0A0]">
+                        {lang === 'vi'
+                          ? 'Thêm vào nhạc mặc định — tất cả mọi người vào web đều nghe được.'
+                          : 'Adds to the default web playlist for all visitors.'}
+                      </p>
+                    )}
                     <input
                       value={newTitle}
                       onChange={(e) => setNewTitle(e.target.value)}
@@ -938,9 +1181,73 @@ export function MusicPlayer({ tracks, lang, onToast }: MusicPlayerProps) {
                       </button>
                       <button
                         type="submit"
-                        className="px-3 py-1 text-xs font-medium rounded-lg bg-[#111111] text-[#FFFFFF] dark:bg-[#F5F5F5] dark:text-[#111111]"
+                        disabled={savingDefaultTrack}
+                        className="px-3 py-1 text-xs font-medium rounded-lg bg-[#111111] text-[#FFFFFF] dark:bg-[#F5F5F5] dark:text-[#111111] disabled:opacity-50"
                       >
-                        {lang === 'vi' ? 'Thêm vào playlist' : 'Add'}
+                        {isAdmin && !viewedPlaylist
+                          ? savingDefaultTrack
+                            ? lang === 'vi'
+                              ? 'Đang lưu...'
+                              : 'Saving...'
+                            : lang === 'vi'
+                            ? 'Lưu vào mặc định'
+                            : 'Save to default'
+                          : lang === 'vi'
+                          ? 'Thêm vào playlist'
+                          : 'Add'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {isAdmin && !viewedPlaylist && editingDefaultTrack && (
+                  <form
+                    onSubmit={handleSaveEditDefaultTrack}
+                    className="space-y-2 p-2.5 rounded-xl bg-[#F5F5F5] dark:bg-[#0A0A0A] border border-[#E5E5E5] dark:border-[#2B2B2B]"
+                  >
+                    <p className="text-[11px] font-medium text-[#111111] dark:text-[#F5F5F5]">
+                      {lang === 'vi' ? 'Chỉnh sửa bài hát mặc định' : 'Edit default track'}
+                    </p>
+                    <input
+                      value={editTitle}
+                      onChange={(e) => setEditTitle(e.target.value)}
+                      placeholder={lang === 'vi' ? 'Tên bài hát' : 'Track title'}
+                      required
+                      className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-[#FFFFFF] dark:bg-[#151515] border border-[#E5E5E5] dark:border-[#2B2B2B] focus:outline-none"
+                    />
+                    <input
+                      value={editArtist}
+                      onChange={(e) => setEditArtist(e.target.value)}
+                      placeholder={lang === 'vi' ? 'Nghệ sĩ (tùy chọn)' : 'Artist (optional)'}
+                      className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-[#FFFFFF] dark:bg-[#151515] border border-[#E5E5E5] dark:border-[#2B2B2B] focus:outline-none"
+                    />
+                    <input
+                      value={editUrl}
+                      onChange={(e) => setEditUrl(e.target.value)}
+                      placeholder="Link SoundCloud / YouTube / Spotify / MP3"
+                      required
+                      className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-[#FFFFFF] dark:bg-[#151515] border border-[#E5E5E5] dark:border-[#2B2B2B] focus:outline-none"
+                    />
+                    <div className="flex justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditingDefaultTrack(null)}
+                        className="px-2.5 py-1 text-xs rounded-lg text-[#777777] hover:bg-[#EAEAEA] dark:hover:bg-[#303030]"
+                      >
+                        {lang === 'vi' ? 'Hủy' : 'Cancel'}
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={savingEditTrack}
+                        className="px-3 py-1 text-xs font-medium rounded-lg bg-[#111111] text-[#FFFFFF] dark:bg-[#F5F5F5] dark:text-[#111111] disabled:opacity-50"
+                      >
+                        {savingEditTrack
+                          ? lang === 'vi'
+                            ? 'Đang lưu...'
+                            : 'Saving...'
+                          : lang === 'vi'
+                          ? 'Lưu thay đổi'
+                          : 'Save'}
                       </button>
                     </div>
                   </form>
@@ -989,21 +1296,56 @@ export function MusicPlayer({ tracks, lang, onToast }: MusicPlayerProps) {
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleSaveDefaultTrackToPlaylist(tr);
-                              }}
-                              className="p-1 text-[#777777] hover:text-[#111111] dark:hover:text-[#F5F5F5]"
-                              title={
-                                lang === 'vi'
-                                  ? 'Lưu bài này vào playlist riêng của bạn'
-                                  : 'Save to your playlist'
-                              }
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                            </button>
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleSaveDefaultTrackToPlaylist(tr);
+                                }}
+                                className="p-1 text-[#777777] hover:text-[#111111] dark:hover:text-[#F5F5F5]"
+                                title={
+                                  lang === 'vi'
+                                    ? 'Lưu bài này vào playlist riêng của bạn'
+                                    : 'Save to your playlist'
+                                }
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                              </button>
+                              {isAdmin && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleStartEditDefaultTrack(tr);
+                                    }}
+                                    className="p-1 text-[#777777] hover:text-[#111111] dark:hover:text-[#F5F5F5]"
+                                    title={lang === 'vi' ? 'Chỉnh sửa bài mặc định' : 'Edit default track'}
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleDeleteDefaultTrack(tr.id);
+                                    }}
+                                    className={`inline-flex items-center gap-0.5 px-1 py-0.5 rounded text-[10px] ${
+                                      confirmDeleteDefaultTrackId === tr.id
+                                        ? 'bg-red-600 text-white'
+                                        : 'text-[#777777] hover:text-[#111111] dark:hover:text-[#F5F5F5]'
+                                    }`}
+                                    title={lang === 'vi' ? 'Xóa bài mặc định' : 'Delete default track'}
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    {confirmDeleteDefaultTrackId === tr.id && (
+                                      <span>{lang === 'vi' ? 'Xóa?' : 'Sure?'}</span>
+                                    )}
+                                  </button>
+                                </>
+                              )}
+                            </div>
                           )}
                         </div>
                       );

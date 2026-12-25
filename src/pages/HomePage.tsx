@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, Feather, Heart, Plus, Shuffle, Sparkles, X } from 'lucide-react';
+import { ArrowRight, EyeOff, Feather, Heart, Plus, Shuffle, Sparkles, X } from 'lucide-react';
 import {
   Album,
   AlbumPhoto,
+  CustomSection,
   JournalPost,
   Language,
   MemoryItem,
@@ -23,9 +24,12 @@ interface HomePageProps {
   albums: Album[];
   photos: AlbumPhoto[];
   memories: MemoryItem[];
+  customSections: CustomSection[];
   onNavigate: (route: PageRoute) => void;
   onOpenPost: (post: JournalPost) => void;
   onOpenAlbum: (album: Album) => void;
+  onOpenCustomSection: (sectionId: string) => void;
+  onAddCustomSection: () => void;
   onRandomPick: () => void;
   onQuickEdit: (target: QuickEditTarget) => void;
 }
@@ -49,9 +53,12 @@ export function HomePage({
   albums,
   photos,
   memories,
+  customSections,
   onNavigate,
   onOpenPost,
   onOpenAlbum,
+  onOpenCustomSection,
+  onAddCustomSection,
   onRandomPick,
   onQuickEdit,
 }: HomePageProps) {
@@ -277,12 +284,38 @@ export function HomePage({
               >
                 {getLabel(config, 'nav.forum', lang, 'Diễn đàn', 'Forum')}
               </button>
+              {customSections
+                .filter((s) => isAdmin || s.isVisible)
+                .map((sec) => (
+                  <button
+                    key={sec.id}
+                    type="button"
+                    onClick={() => onOpenCustomSection(sec.id)}
+                    title={!sec.isVisible ? (lang === 'vi' ? 'Đang ẩn với khách' : 'Hidden from visitors') : sec.title}
+                    className={`inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-medium rounded-xl border border-[#E5E5E5] dark:border-[#2B2B2B] hover:bg-[#EAEAEA] dark:hover:bg-[#303030] transition-colors whitespace-nowrap ${
+                      !sec.isVisible ? 'opacity-60 border-dashed' : ''
+                    }`}
+                  >
+                    {!sec.isVisible && <EyeOff className="w-3.5 h-3.5" />}
+                    <span>{sec.title}</span>
+                  </button>
+                ))}
               {isAdmin && (
-                <PencilButton
-                  variant="inline"
-                  label={lang === 'vi' ? 'Đổi tên các nút điều hướng' : 'Edit action button labels'}
-                  onClick={() => onQuickEdit({ kind: 'labels', group: 'homeActions' })}
-                />
+                <>
+                  <button
+                    type="button"
+                    onClick={onAddCustomSection}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium rounded-xl border border-dashed border-[#999999] dark:border-[#555555] text-[#555555] dark:text-[#CCCCCC] hover:text-[#111111] dark:hover:text-[#F5F5F5] hover:bg-[#F5F5F5] dark:hover:bg-[#1F1F1F] transition-colors whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{lang === 'vi' ? 'Thêm mục' : 'Add section'}</span>
+                  </button>
+                  <PencilButton
+                    variant="inline"
+                    label={lang === 'vi' ? 'Đổi tên các nút điều hướng' : 'Edit action button labels'}
+                    onClick={() => onQuickEdit({ kind: 'labels', group: 'homeActions' })}
+                  />
+                </>
               )}
             </div>
 

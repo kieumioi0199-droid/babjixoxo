@@ -304,6 +304,58 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["submissionId", "displayName", "isAnonymous", "content", "isVisible", "createdAt", "updatedAt"]
+    },
+    "CustomSection": {
+      "title": "CustomSection",
+      "description": "Admin-defined top-level navigation section with customizable title, eyebrow, description, cover, order, and visibility.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "eyebrow": { "type": "string", "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 500 },
+        "coverUrl": { "type": "string", "maxLength": 1000 },
+        "order": { "type": "number" },
+        "isVisible": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "order", "isVisible", "createdAt", "updatedAt"]
+    },
+    "CustomSubsection": {
+      "title": "CustomSubsection",
+      "description": "Sub-section or album folder inside a custom section (e.g., Album 1, Album 2, Album 3).",
+      "type": "object",
+      "properties": {
+        "sectionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 500 },
+        "coverUrl": { "type": "string", "maxLength": 1000 },
+        "order": { "type": "number" },
+        "isVisible": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sectionId", "title", "order", "isVisible", "createdAt", "updatedAt"]
+    },
+    "CustomEntry": {
+      "title": "CustomEntry",
+      "description": "Photo, note, or article posted inside a custom section or sub-section.",
+      "type": "object",
+      "properties": {
+        "sectionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "subsectionId": { "type": "string", "maxLength": 128 },
+        "entryType": { "type": "string", "enum": ["photo", "note", "post"] },
+        "title": { "type": "string", "maxLength": 180 },
+        "content": { "type": "string", "maxLength": 10000 },
+        "imageUrl": { "type": "string", "maxLength": 1000 },
+        "dateStr": { "type": "string", "maxLength": 40 },
+        "isVisible": { "type": "boolean" },
+        "isPinned": { "type": "boolean" },
+        "order": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sectionId", "subsectionId", "entryType", "dateStr", "isVisible", "isPinned", "order", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -378,6 +430,18 @@
     "/memoryReplies/{replyId}": {
       "schema": { "$ref": "MemoryReply" },
       "description": "Replies under visitor submissions in the Memories section."
+    },
+    "/customSections/{sectionId}": {
+      "schema": { "$ref": "CustomSection" },
+      "description": "Admin-created custom navigation sections."
+    },
+    "/customSubsections/{subsectionId}": {
+      "schema": { "$ref": "CustomSubsection" },
+      "description": "Sub-sections or album folders inside custom sections."
+    },
+    "/customEntries/{entryId}": {
+      "schema": { "$ref": "CustomEntry" },
+      "description": "Photos, notes, and articles inside custom sections or sub-sections."
     }
   }
 }

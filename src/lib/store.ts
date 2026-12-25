@@ -23,6 +23,10 @@ import {
   AnalyticsDaily,
   AnnouncementItem,
   CommentItem,
+  CustomEntry,
+  CustomEntryType,
+  CustomSection,
+  CustomSubsection,
   FIELD_LIMITS,
   ForumCardTheme,
   ForumComment,
@@ -770,6 +774,64 @@ export async function deleteTrack(id: string): Promise<void> {
     await deleteDoc(doc(db, 'tracks', id));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `tracks/${id}`);
+  }
+}
+
+// Seed DEFAULT_TRACKS into Firestore before the first admin write so the 7 defaults don't vanish
+export async function ensureDefaultTracksSeededIfEmpty(): Promise<boolean> {
+  try {
+    const snap = await getDocs(query(collection(db, 'tracks'), limit(1)));
+    if (!snap.empty) return false;
+    const batch = writeBatch(db);
+    for (const tr of DEFAULT_TRACKS) {
+      batch.set(doc(db, 'tracks', tr.id), {
+        title: clamp(tr.title, 160),
+        artist: clamp(tr.artist, 120),
+        sourceUrl: clamp(tr.sourceUrl, 800),
+        platform: tr.platform,
+        coverUrl: clamp(tr.coverUrl, FIELD_LIMITS.url),
+        order: Number(tr.order ?? 1),
+        createdAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'tracks');
+  }
+}
+
+// Restore any DEFAULT_TRACKS missing from Firestore while keeping all custom tracks intact
+export async function restoreMissingDefaultTracks(): Promise<number> {
+  try {
+    const snap = await getDocs(query(collection(db, 'tracks'), limit(100)));
+    const existingIds = new Set(snap.docs.map((d) => d.id));
+    const existingUrls = new Set(
+      snap.docs
+        .map((d) => (d.data() as Record<string, unknown>).sourceUrl)
+        .filter((u): u is string => typeof u === 'string')
+    );
+    const missing = DEFAULT_TRACKS.filter(
+      (tr) => !existingIds.has(tr.id) && !existingUrls.has(tr.sourceUrl)
+    );
+    if (missing.length === 0) return 0;
+
+    const batch = writeBatch(db);
+    for (const tr of missing) {
+      batch.set(doc(db, 'tracks', tr.id), {
+        title: clamp(tr.title, 160),
+        artist: clamp(tr.artist, 120),
+        sourceUrl: clamp(tr.sourceUrl, 800),
+        platform: tr.platform,
+        coverUrl: clamp(tr.coverUrl, FIELD_LIMITS.url),
+        order: Number(tr.order ?? 1),
+        createdAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+    return missing.length;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'tracks');
   }
 }
 
@@ -1643,5 +1705,281 @@ export async function deleteMemoryReply(id: string): Promise<void> {
     await deleteDoc(doc(db, 'memoryReplies', id));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `memoryReplies/${id}`);
+  }
+}
+
+// ---------- Admin-defined Custom Sections ----------
+export async function fetchCustomSections(isAdmin: boolean): Promise<CustomSection[]> {
+  try {
+    const q = isAdmin
+      ? query(collection(db, 'customSections'), orderBy('order', 'asc'), limit(50))
+      : query(collection(db, 'customSections'), where('isVisible', '==', true), limit(50));
+    const snap = await getDocs(q);
+    const items = snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<CustomSection, 'id'>),
+    }));
+    items.sort((a, b) => Number(a.order ?? 0) - Number(b.order ?? 0));
+    return items;
+  } catch (err) {
+    console.warn('Could not load customSections:', err);
+    return [];
+  }
+}
+
+export async function saveCustomSection(
+  input: {
+    title: string;
+    eyebrow?: string;
+    description?: string;
+    coverUrl?: string;
+    order?: number;
+    isVisible?: boolean;
+  },
+  existingId?: string
+): Promise<string> {
+  const id = existingId || safeId('csec');
+  const title = clamp(input.title, FIELD_LIMITS.customSectionTitle);
+  if (!title) throw new Error('Vui lòng nhập tên mục.');
+  const refDoc = doc(db, 'customSections', id);
+  const common = {
+    title,
+    eyebrow: clamp(input.eyebrow, FIELD_LIMITS.customSectionEyebrow),
+    description: clamp(input.description, FIELD_LIMITS.customSectionDesc),
+    coverUrl: clamp(input.coverUrl, FIELD_LIMITS.url),
+    order: Math.max(0, Math.min(10000, Number(input.order ?? 1))),
+    isVisible: input.isVisible !== false,
+    updatedAt: serverTimestamp(),
+  };
+
+  let op: OperationType = existingId ? OperationType.GET : OperationType.CREATE;
+  try {
+    const exists = existingId ? (await getDoc(refDoc)).exists() : false;
+    if (exists) {
+      op = OperationType.UPDATE;
+      await updateDoc(refDoc, common);
+    } else {
+      op = OperationType.CREATE;
+      await setDoc(refDoc, { ...common, createdAt: serverTimestamp() });
+    }
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, op, `customSections/${id}`);
+  }
+}
+
+export async function toggleCustomSectionVisibility(
+  section: CustomSection,
+  isVisible: boolean
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'customSections', section.id), {
+      title: clamp(section.title, FIELD_LIMITS.customSectionTitle),
+      eyebrow: clamp(section.eyebrow, FIELD_LIMITS.customSectionEyebrow),
+      description: clamp(section.description, FIELD_LIMITS.customSectionDesc),
+      coverUrl: clamp(section.coverUrl, FIELD_LIMITS.url),
+      order: Math.max(0, Math.min(10000, Number(section.order ?? 1))),
+      isVisible: Boolean(isVisible),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `customSections/${section.id}`);
+  }
+}
+
+export async function deleteCustomSection(sectionId: string): Promise<void> {
+  try {
+    const [subsSnap, entriesSnap] = await Promise.all([
+      getDocs(query(collection(db, 'customSubsections'), where('sectionId', '==', sectionId), limit(200))),
+      getDocs(query(collection(db, 'customEntries'), where('sectionId', '==', sectionId), limit(400))),
+    ]);
+    const batch = writeBatch(db);
+    entriesSnap.docs.forEach((d) => batch.delete(d.ref));
+    subsSnap.docs.forEach((d) => batch.delete(d.ref));
+    batch.delete(doc(db, 'customSections', sectionId));
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `customSections/${sectionId}`);
+  }
+}
+
+// ---------- Custom Sub-sections (Album 1, 2, 3...) ----------
+export async function fetchCustomSubsections(
+  sectionId: string,
+  isAdmin: boolean
+): Promise<CustomSubsection[]> {
+  try {
+    const q = isAdmin
+      ? query(collection(db, 'customSubsections'), where('sectionId', '==', sectionId), limit(100))
+      : query(
+          collection(db, 'customSubsections'),
+          where('sectionId', '==', sectionId),
+          where('isVisible', '==', true),
+          limit(100)
+        );
+    const snap = await getDocs(q);
+    const items = snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<CustomSubsection, 'id'>),
+    }));
+    items.sort((a, b) => Number(a.order ?? 0) - Number(b.order ?? 0));
+    return items;
+  } catch (err) {
+    console.warn('Could not load customSubsections:', err);
+    return [];
+  }
+}
+
+export async function saveCustomSubsection(
+  input: {
+    sectionId: string;
+    title: string;
+    description?: string;
+    coverUrl?: string;
+    order?: number;
+    isVisible?: boolean;
+  },
+  existingId?: string
+): Promise<string> {
+  const id = existingId || safeId('csub');
+  const title = clamp(input.title, FIELD_LIMITS.customSubTitle);
+  if (!title) throw new Error('Vui lòng nhập tên mục con.');
+  const refDoc = doc(db, 'customSubsections', id);
+  const editable = {
+    title,
+    description: clamp(input.description, FIELD_LIMITS.customSubDesc),
+    coverUrl: clamp(input.coverUrl, FIELD_LIMITS.url),
+    order: Math.max(0, Math.min(10000, Number(input.order ?? 1))),
+    isVisible: input.isVisible !== false,
+    updatedAt: serverTimestamp(),
+  };
+
+  let op: OperationType = existingId ? OperationType.GET : OperationType.CREATE;
+  try {
+    const exists = existingId ? (await getDoc(refDoc)).exists() : false;
+    if (exists) {
+      op = OperationType.UPDATE;
+      await updateDoc(refDoc, editable);
+    } else {
+      op = OperationType.CREATE;
+      await setDoc(refDoc, {
+        ...editable,
+        sectionId: input.sectionId,
+        createdAt: serverTimestamp(),
+      });
+    }
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, op, `customSubsections/${id}`);
+  }
+}
+
+export async function deleteCustomSubsection(subsectionId: string): Promise<void> {
+  try {
+    const entriesSnap = await getDocs(
+      query(collection(db, 'customEntries'), where('subsectionId', '==', subsectionId), limit(300))
+    );
+    const batch = writeBatch(db);
+    entriesSnap.docs.forEach((d) => batch.delete(d.ref));
+    batch.delete(doc(db, 'customSubsections', subsectionId));
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `customSubsections/${subsectionId}`);
+  }
+}
+
+// ---------- Custom Entries (photos, notes, posts) ----------
+export async function fetchCustomEntries(
+  sectionId: string,
+  isAdmin: boolean
+): Promise<CustomEntry[]> {
+  try {
+    const q = isAdmin
+      ? query(collection(db, 'customEntries'), where('sectionId', '==', sectionId), limit(300))
+      : query(
+          collection(db, 'customEntries'),
+          where('sectionId', '==', sectionId),
+          where('isVisible', '==', true),
+          limit(300)
+        );
+    const snap = await getDocs(q);
+    const items = snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<CustomEntry, 'id'>),
+    }));
+    items.sort(
+      (a, b) =>
+        Number(Boolean(b.isPinned)) - Number(Boolean(a.isPinned)) ||
+        (b.dateStr || '').localeCompare(a.dateStr || '') ||
+        Number(b.order ?? 0) - Number(a.order ?? 0)
+    );
+    return items;
+  } catch (err) {
+    console.warn('Could not load customEntries:', err);
+    return [];
+  }
+}
+
+export async function saveCustomEntry(
+  input: {
+    sectionId: string;
+    subsectionId?: string;
+    entryType: CustomEntryType;
+    title?: string;
+    content?: string;
+    imageUrl?: string;
+    dateStr?: string;
+    isVisible?: boolean;
+    isPinned?: boolean;
+    order?: number;
+  },
+  existingId?: string
+): Promise<string> {
+  const id = existingId || safeId('cent');
+  const title = clamp(input.title, FIELD_LIMITS.customEntryTitle);
+  const content = clamp(input.content, FIELD_LIMITS.customEntryBody);
+  const imageUrl = clamp(input.imageUrl, FIELD_LIMITS.url);
+  if (!title && !content && !imageUrl) {
+    throw new Error('Vui lòng nhập tiêu đề, nội dung hoặc chọn ảnh.');
+  }
+  const refDoc = doc(db, 'customEntries', id);
+  const editable = {
+    subsectionId: clamp(input.subsectionId, 128),
+    entryType: input.entryType,
+    title,
+    content,
+    imageUrl,
+    dateStr: clamp(input.dateStr, 40) || getTodayKey(),
+    isVisible: input.isVisible !== false,
+    isPinned: Boolean(input.isPinned),
+    order: Math.max(0, Math.min(10000, Number(input.order ?? 1))),
+    updatedAt: serverTimestamp(),
+  };
+
+  let op: OperationType = existingId ? OperationType.GET : OperationType.CREATE;
+  try {
+    const exists = existingId ? (await getDoc(refDoc)).exists() : false;
+    if (exists) {
+      op = OperationType.UPDATE;
+      await updateDoc(refDoc, editable);
+    } else {
+      op = OperationType.CREATE;
+      await setDoc(refDoc, {
+        ...editable,
+        sectionId: input.sectionId,
+        createdAt: serverTimestamp(),
+      });
+    }
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, op, `customEntries/${id}`);
+  }
+}
+
+export async function deleteCustomEntry(entryId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'customEntries', entryId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `customEntries/${entryId}`);
   }
 }

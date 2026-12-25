@@ -6,6 +6,7 @@ export type PageRoute =
   | 'interests'
   | 'memories'
   | 'forum'
+  | 'custom'
   | 'contact'
   | 'admin';
 
@@ -253,6 +254,48 @@ export interface AnalyticsDaily {
   updatedAt?: unknown;
 }
 
+export type CustomEntryType = 'photo' | 'note' | 'post';
+
+export interface CustomSection {
+  id: string;
+  title: string;
+  eyebrow?: string;
+  description?: string;
+  coverUrl?: string;
+  order: number;
+  isVisible: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface CustomSubsection {
+  id: string;
+  sectionId: string;
+  title: string;
+  description?: string;
+  coverUrl?: string;
+  order: number;
+  isVisible: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface CustomEntry {
+  id: string;
+  sectionId: string;
+  subsectionId: string;
+  entryType: CustomEntryType;
+  title?: string;
+  content?: string;
+  imageUrl?: string;
+  dateStr: string;
+  isVisible: boolean;
+  isPinned: boolean;
+  order: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export const FIELD_LIMITS = {
   siteName: 60,
   displayName: 120,
@@ -274,6 +317,13 @@ export const FIELD_LIMITS = {
   forumTitle: 140,
   forumBody: 4000,
   forumCommentBody: 1000,
+  customSectionTitle: 80,
+  customSectionEyebrow: 60,
+  customSectionDesc: 500,
+  customSubTitle: 120,
+  customSubDesc: 500,
+  customEntryTitle: 180,
+  customEntryBody: 10000,
   url: 1000,
   imageData: 250000,
   maxTags: 10,

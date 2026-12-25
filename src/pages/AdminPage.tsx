@@ -12,6 +12,7 @@ import {
   BookOpen,
   Eye,
   EyeOff,
+  FolderKanban,
   Heart,
   Home,
   Image as ImageIcon,
@@ -19,6 +20,7 @@ import {
   LogOut,
   MessageSquare,
   Music,
+  Pencil,
   Plus,
   Save,
   Trash2,
@@ -32,6 +34,7 @@ import {
   AnalyticsDaily,
   AnnouncementItem,
   CommentItem,
+  CustomSection,
   InterestCategory,
   InterestItem,
   JournalPost,
@@ -48,12 +51,14 @@ import {
   deleteAlbumPhoto,
   deleteAnnouncement,
   deleteComment,
+  deleteCustomSection,
   deleteInterest,
   deleteJournalPost,
   deleteMemory,
   deleteMemorySubmission,
   deleteMessage,
   deleteTrack,
+  ensureDefaultTracksSeededIfEmpty,
   exportFullBackup,
   fetchAnalytics,
   fetchComments,
@@ -71,6 +76,7 @@ import {
   saveTrack,
   saveVaultPhotos,
   seedDatabaseWithDefaults,
+  toggleCustomSectionVisibility,
   toggleMemorySubmissionVisibility,
 } from '../lib/store';
 import { detectTrackPlatform, LOCAL_IMAGES } from '../data/defaults';
@@ -86,6 +92,7 @@ type AdminTab =
   | 'albums'
   | 'interests'
   | 'memories'
+  | 'custom'
   | 'music'
   | 'announcements'
   | 'interactions'
@@ -101,9 +108,13 @@ interface AdminPageProps {
   albumPhotos: AlbumPhoto[];
   interests: InterestItem[];
   memories: MemoryItem[];
+  customSections: CustomSection[];
   tracks: MusicTrack[];
   announcements: AnnouncementItem[];
   onReload: () => Promise<void>;
+  onOpenCustomSection: (sectionId: string) => void;
+  onAddCustomSection: () => void;
+  onEditCustomSection: (section: CustomSection) => void;
   onToast: (msg: string) => void;
 }
 
@@ -117,14 +128,19 @@ export function AdminPage({
   albumPhotos,
   interests,
   memories,
+  customSections,
   tracks,
   announcements,
   onReload,
+  onOpenCustomSection,
+  onAddCustomSection,
+  onEditCustomSection,
   onToast,
 }: AdminPageProps) {
   const [tab, setTab] = useState<AdminTab>('stats');
   const [saving, setSaving] = useState(false);
   const [seeding, setSeeding] = useState(false);
+  const [confirmDeleteCustomId, setConfirmDeleteCustomId] = useState<string | null>(null);
 
   // Email/password login (optional Firebase Auth Email provider)
   const [loginEmail, setLoginEmail] = useState('');
@@ -387,6 +403,7 @@ export function AdminPage({
     { id: 'albums', label: 'Album', icon: <ImageIcon className="w-4 h-4" /> },
     { id: 'interests', label: 'Sở thích', icon: <Heart className="w-4 h-4" /> },
     { id: 'memories', label: 'Kỷ niệm', icon: <Bell className="w-4 h-4" /> },
+    { id: 'custom', label: 'Mục tùy chỉnh', icon: <FolderKanban className="w-4 h-4" /> },
     { id: 'music', label: 'Âm nhạc', icon: <Music className="w-4 h-4" /> },
     { id: 'announcements', label: 'Thông báo', icon: <Bell className="w-4 h-4" /> },
     { id: 'interactions', label: 'Tương tác', icon: <MessageSquare className="w-4 h-4" /> },
@@ -939,6 +956,7 @@ export function AdminPage({
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
+                  await ensureDefaultTracksSeededIfEmpty();
                   const platform = detectTrackPlatform(trackDraft.sourceUrl);
                   await saveTrack({ ...trackDraft, platform }, trackEditId || undefined);
                   setTrackEditId(null);
@@ -966,11 +984,110 @@ export function AdminPage({
                     </div>
                     <div className="flex gap-3 text-xs shrink-0">
                       <button onClick={() => { setTrackEditId(tr.id); setTrackDraft({ title: tr.title, artist: tr.artist || '', sourceUrl: tr.sourceUrl, coverUrl: tr.coverUrl || '', order: tr.order }); }} className="underline">Sửa</button>
-                      <button onClick={async () => { await deleteTrack(tr.id); await onReload(); onToast('Đã xóa bài hát.'); }} className="text-[#777777]"><Trash2 className="w-4 h-4" /></button>
+                      <button onClick={async () => { await ensureDefaultTracksSeededIfEmpty(); await deleteTrack(tr.id); await onReload(); onToast('Đã xóa bài hát.'); }} className="text-[#777777]"><Trash2 className="w-4 h-4" /></button>
                     </div>
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+
+          {tab === 'custom' && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-editorial text-3xl">Mục tùy chỉnh</h2>
+                  <p className="text-xs text-[#777777] dark:text-[#A0A0A0] mt-1">
+                    Tự tạo thêm các mục hiển thị cùng Nhật ký, Kỷ niệm, Diễn đàn. Bên trong mỗi mục có thể chia nhỏ thành Album 1, 2, 3 để đăng ảnh, note và bài viết.
+                  </p>
+                </div>
+                <button type="button" onClick={onAddCustomSection} className={btnPrimary}>
+                  <Plus className="w-3.5 h-3.5" /> Thêm mục mới
+                </button>
+              </div>
+
+              {customSections.length === 0 ? (
+                <div className="p-8 rounded-2xl border border-dashed border-[#D8D8D8] dark:border-[#2B2B2B] text-center text-sm text-[#777777]">
+                  Chưa có mục tùy chỉnh nào. Nhấn &quot;Thêm mục mới&quot; để bắt đầu.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {customSections.map((sec) => (
+                    <div
+                      key={sec.id}
+                      className={`p-4 rounded-xl border border-[#E5E5E5] dark:border-[#2B2B2B] flex flex-wrap items-center justify-between gap-3 ${
+                        !sec.isVisible ? 'opacity-65' : ''
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <p className="font-medium text-sm truncate">{sec.title}</p>
+                          <span className="text-[10px] font-mono text-[#777777]">
+                            #{sec.order} · {sec.isVisible ? 'Đang hiện' : 'Đang ẩn'}
+                          </span>
+                        </div>
+                        {sec.description && (
+                          <p className="text-xs text-[#777777] dark:text-[#A0A0A0] line-clamp-1">
+                            {sec.description}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 text-xs shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onOpenCustomSection(sec.id)}
+                          className="px-3 py-1.5 rounded-lg border border-[#E5E5E5] dark:border-[#2B2B2B] hover:bg-[#EAEAEA] dark:hover:bg-[#2B2B2B]"
+                        >
+                          Mở mục
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onEditCustomSection(sec)}
+                          className="p-1.5 rounded-lg border border-[#E5E5E5] dark:border-[#2B2B2B] hover:bg-[#EAEAEA] dark:hover:bg-[#2B2B2B]"
+                          title="Sửa tên / nội dung"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await toggleCustomSectionVisibility(sec, !sec.isVisible);
+                            await onReload();
+                            onToast(sec.isVisible ? 'Đã ẩn mục.' : 'Đã hiển thị mục.');
+                          }}
+                          className="p-1.5 rounded-lg border border-[#E5E5E5] dark:border-[#2B2B2B] hover:bg-[#EAEAEA] dark:hover:bg-[#2B2B2B]"
+                          title={sec.isVisible ? 'Ẩn mục' : 'Hiện mục'}
+                        >
+                          {sec.isVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (confirmDeleteCustomId !== sec.id) {
+                              setConfirmDeleteCustomId(sec.id);
+                              setTimeout(() => setConfirmDeleteCustomId((c) => (c === sec.id ? null : c)), 3500);
+                              return;
+                            }
+                            await deleteCustomSection(sec.id);
+                            setConfirmDeleteCustomId(null);
+                            await onReload();
+                            onToast(`Đã xóa mục "${sec.title}".`);
+                          }}
+                          className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border ${
+                            confirmDeleteCustomId === sec.id
+                              ? 'bg-red-600 text-white border-red-600'
+                              : 'border-[#E5E5E5] dark:border-[#2B2B2B] text-[#777777] hover:text-red-600'
+                          }`}
+                          title="Xóa mục"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          {confirmDeleteCustomId === sec.id && <span>Xóa?</span>}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

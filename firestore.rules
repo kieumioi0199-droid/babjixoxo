@@ -697,5 +697,103 @@ service cloud.firestore {
         ]);
       allow delete: if isValidId(replyId) && isAdmin();
     }
+
+    // Custom Sections validators
+    function isValidCustomSection(data) {
+      return data.keys().hasAll(['title', 'order', 'isVisible', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'eyebrow', 'description', 'coverUrl', 'order', 'isVisible', 'createdAt', 'updatedAt'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && optStr(data, 'eyebrow', 60)
+        && optStr(data, 'description', 500)
+        && optStr(data, 'coverUrl', 1000)
+        && data.order is number && data.order >= 0 && data.order <= 10000
+        && data.isVisible is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomSubsection(data) {
+      return data.keys().hasAll(['sectionId', 'title', 'order', 'isVisible', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['sectionId', 'title', 'description', 'coverUrl', 'order', 'isVisible', 'createdAt', 'updatedAt'])
+        && data.sectionId is string && isValidId(data.sectionId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && optStr(data, 'description', 500)
+        && optStr(data, 'coverUrl', 1000)
+        && data.order is number && data.order >= 0 && data.order <= 10000
+        && data.isVisible is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomEntry(data) {
+      return data.keys().hasAll(['sectionId', 'subsectionId', 'entryType', 'dateStr', 'isVisible', 'isPinned', 'order', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['sectionId', 'subsectionId', 'entryType', 'title', 'content', 'imageUrl', 'dateStr', 'isVisible', 'isPinned', 'order', 'createdAt', 'updatedAt'])
+        && data.sectionId is string && isValidId(data.sectionId)
+        && data.subsectionId is string && data.subsectionId.size() <= 128
+        && (data.subsectionId == '' || isValidId(data.subsectionId))
+        && data.entryType in ['photo', 'note', 'post']
+        && optStr(data, 'title', 180)
+        && optStr(data, 'content', 10000)
+        && optStr(data, 'imageUrl', 1000)
+        && data.dateStr is string && data.dateStr.size() <= 40
+        && data.isVisible is bool
+        && data.isPinned is bool
+        && data.order is number && data.order >= 0 && data.order <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Admin-defined Custom Sections
+    match /customSections/{sectionId} {
+      allow get: if isValidId(sectionId) && (isAdmin() || (resource != null && existing().isVisible == true));
+      allow list: if isAdmin() || existing().isVisible == true;
+      allow create: if isValidId(sectionId) && isAdmin() && isValidCustomSection(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(sectionId) && isAdmin() && isValidCustomSection(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'eyebrow', 'description', 'coverUrl', 'order', 'isVisible', 'updatedAt'
+        ]);
+      allow delete: if isValidId(sectionId) && isAdmin();
+    }
+
+    // Sub-sections / Album folders inside Custom Sections
+    match /customSubsections/{subsectionId} {
+      allow get: if isValidId(subsectionId) && (isAdmin() || (resource != null && existing().isVisible == true));
+      allow list: if isAdmin() || existing().isVisible == true;
+      allow create: if isValidId(subsectionId) && isAdmin() && isValidCustomSubsection(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/customSections/$(incoming().sectionId));
+      allow update: if isValidId(subsectionId) && isAdmin() && isValidCustomSubsection(incoming())
+        && incoming().sectionId == existing().sectionId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'coverUrl', 'order', 'isVisible', 'updatedAt'
+        ]);
+      allow delete: if isValidId(subsectionId) && isAdmin();
+    }
+
+    // Photos, notes, and articles inside Custom Sections / Sub-sections
+    match /customEntries/{entryId} {
+      allow get: if isValidId(entryId) && (isAdmin() || (resource != null && existing().isVisible == true));
+      allow list: if isAdmin() || existing().isVisible == true;
+      allow create: if isValidId(entryId) && isAdmin() && isValidCustomEntry(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/customSections/$(incoming().sectionId))
+        && (
+          incoming().subsectionId == '' ||
+          exists(/databases/$(database)/documents/customSubsections/$(incoming().subsectionId))
+        );
+      allow update: if isValidId(entryId) && isAdmin() && isValidCustomEntry(incoming())
+        && incoming().sectionId == existing().sectionId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'subsectionId', 'entryType', 'title', 'content', 'imageUrl', 'dateStr', 'isVisible', 'isPinned', 'order', 'updatedAt'
+        ]);
+      allow delete: if isValidId(entryId) && isAdmin();
+    }
   }
 }

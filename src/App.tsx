@@ -13,13 +13,14 @@ import {
   X,
 } from 'lucide-react';
 import { auth, BOOTSTRAP_ADMIN_EMAIL, testConnection } from './lib/firebase';
-import { fetchAllData, fetchMemorySubmissions, recordPageVisit } from './lib/store';
+import { fetchAllData, fetchCustomSections, fetchMemorySubmissions, recordPageVisit } from './lib/store';
 import { getLabel } from './lib/labels';
 import {
   AboutItem,
   Album,
   AlbumPhoto,
   AnnouncementItem,
+  CustomSection,
   InterestItem,
   JournalPost,
   Language,
@@ -49,6 +50,7 @@ import { MusicPlayer } from './components/MusicPlayer';
 import { SearchModal } from './components/SearchModal';
 import { Toast } from './components/Toast';
 import { InlineEditModal, QuickEditTarget } from './components/admin/InlineEditModal';
+import { CustomSectionFormModal } from './components/admin/CustomSectionFormModal';
 import { PencilButton } from './components/admin/PencilButton';
 import { HomePage } from './pages/HomePage';
 import { AboutPage } from './pages/AboutPage';
@@ -57,6 +59,7 @@ import { AlbumsPage } from './pages/AlbumsPage';
 import { InterestsPage } from './pages/InterestsPage';
 import { MemoriesPage } from './pages/MemoriesPage';
 import { ForumPage } from './pages/ForumPage';
+import { CustomSectionPage } from './pages/CustomSectionPage';
 import { ContactPage, DiscordIcon, InstagramIcon, PinterestIcon } from './pages/ContactPage';
 import { AdminPage } from './pages/AdminPage';
 
@@ -92,6 +95,10 @@ function AppInner() {
   const [interests, setInterests] = useState<InterestItem[]>(DEFAULT_INTERESTS);
   const [memories, setMemories] = useState<MemoryItem[]>(DEFAULT_MEMORIES);
   const [memorySubmissions, setMemorySubmissions] = useState<MemorySubmission[]>([]);
+  const [customSections, setCustomSections] = useState<CustomSection[]>([]);
+  const [activeCustomSectionId, setActiveCustomSectionId] = useState<string | null>(null);
+  const [sectionModalOpen, setSectionModalOpen] = useState(false);
+  const [editingCustomSection, setEditingCustomSection] = useState<CustomSection | null>(null);
   const [tracks, setTracks] = useState<MusicTrack[]>(DEFAULT_TRACKS);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>(DEFAULT_ANNOUNCEMENTS);
 
@@ -133,9 +140,10 @@ function AppInner() {
   }, []);
 
   const loadData = useCallback(async () => {
-    const [data, subs] = await Promise.all([
+    const [data, subs, sections] = await Promise.all([
       fetchAllData(isAdmin),
       fetchMemorySubmissions(isAdmin).catch(() => [] as MemorySubmission[]),
+      fetchCustomSections(isAdmin).catch(() => [] as CustomSection[]),
     ]);
     setConfig(data.siteConfig);
     setAboutItems(data.aboutItems);
@@ -145,6 +153,7 @@ function AppInner() {
     setInterests(data.interests);
     setMemories(data.memories);
     setMemorySubmissions(subs);
+    setCustomSections(sections);
     setTracks(data.tracks);
     setAnnouncements(data.announcements);
   }, [isAdmin]);
@@ -203,7 +212,29 @@ function AppInner() {
     pool[Math.floor(Math.random() * pool.length)]();
   };
 
-  // Primary 5 links matching the clean 3-zone Top Bar Contract
+  const openCustomSection = (sectionId: string) => {
+    setActiveCustomSectionId(sectionId);
+    setRoute('custom');
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openAddCustomSection = () => {
+    setEditingCustomSection(null);
+    setSectionModalOpen(true);
+  };
+
+  const openEditCustomSection = (section: CustomSection) => {
+    setEditingCustomSection(section);
+    setSectionModalOpen(true);
+  };
+
+  const activeCustomSection =
+    customSections.find((s) => s.id === activeCustomSectionId) || null;
+
+  const visibleNavCustomSections = customSections.filter((s) => s.isVisible);
+
+  // Primary nav links matching the clean 3-zone Top Bar Contract
   const primaryNav: Array<{ id: PageRoute; label: string }> = [
     { id: 'about', label: getLabel(config, 'nav.about', lang, 'Giới thiệu', 'About') },
     { id: 'journal', label: getLabel(config, 'nav.journal', lang, 'Nhật ký', 'Journal') },
@@ -238,8 +269,8 @@ function AppInner() {
             {config.siteName}
           </button>
 
-          {/* Zone 2: 5 concise single-line nav links */}
-          <nav className="hidden md:flex items-center gap-5 text-[13px] font-medium text-[#777777] dark:text-[#A0A0A0]">
+          {/* Zone 2: concise single-line nav links (scrolls gently if extra custom sections are added) */}
+          <nav className="hidden md:flex items-center gap-5 min-w-0 overflow-x-auto no-scrollbar text-[13px] font-medium text-[#777777] dark:text-[#A0A0A0]">
             {primaryNav.map((item) => (
               <button
                 key={item.id}
@@ -251,6 +282,19 @@ function AppInner() {
                 }`}
               >
                 {item.label}
+              </button>
+            ))}
+            {visibleNavCustomSections.map((sec) => (
+              <button
+                key={sec.id}
+                onClick={() => openCustomSection(sec.id)}
+                className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#111111] dark:hover:text-[#F5F5F5] ${
+                  route === 'custom' && activeCustomSectionId === sec.id
+                    ? 'text-[#111111] dark:text-[#F5F5F5] underline underline-offset-8 decoration-1'
+                    : ''
+                }`}
+              >
+                {sec.title}
               </button>
             ))}
           </nav>
@@ -296,6 +340,15 @@ function AppInner() {
                 {item.label}
               </button>
             ))}
+            {visibleNavCustomSections.map((sec) => (
+              <button
+                key={sec.id}
+                onClick={() => openCustomSection(sec.id)}
+                className="block w-full text-left py-2.5 text-sm font-medium border-b border-[#E5E5E5]/60 dark:border-[#2B2B2B]/60"
+              >
+                {sec.title}
+              </button>
+            ))}
             <button onClick={() => navigate('contact')} className="block w-full text-left py-2.5 text-sm font-medium border-b border-[#E5E5E5]/60 dark:border-[#2B2B2B]/60">
               {contactNavLabel}
             </button>
@@ -320,7 +373,9 @@ function AppInner() {
               {lang === 'vi' ? 'Trang chủ' : 'Home'}
             </button>
             <span aria-hidden="true">/</span>
-            <span className="font-mono text-[11px]">{route}</span>
+            <span className="font-mono text-[11px] truncate max-w-[160px]">
+              {route === 'custom' && activeCustomSection ? activeCustomSection.title : route}
+            </span>
             {isAdmin && (
               <PencilButton
                 variant="inline"
@@ -381,7 +436,7 @@ function AppInner() {
         {/* Animated Route Content */}
         <AnimatePresence mode="wait">
           <motion.div
-            key={route}
+            key={route === 'custom' ? `custom-${activeCustomSectionId || ''}` : route}
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
@@ -396,6 +451,7 @@ function AppInner() {
                 albums={albums.filter((a) => isAdmin || a.isPublic)}
                 photos={albumPhotos.filter((p) => isAdmin || p.isPublic)}
                 memories={memories.filter((m) => isAdmin || m.isPublic)}
+                customSections={customSections}
                 onNavigate={navigate}
                 onOpenPost={(p) => {
                   setInitialPost(p);
@@ -405,6 +461,8 @@ function AppInner() {
                   setInitialAlbum(a);
                   navigate('albums');
                 }}
+                onOpenCustomSection={openCustomSection}
+                onAddCustomSection={openAddCustomSection}
                 onRandomPick={handleRandomPick}
                 onQuickEdit={setQuickEditTarget}
               />
@@ -481,6 +539,22 @@ function AppInner() {
               />
             )}
 
+            {route === 'custom' && activeCustomSection && (
+              <CustomSectionPage
+                section={activeCustomSection}
+                lang={lang}
+                isAdmin={isAdmin}
+                onEditSection={openEditCustomSection}
+                onReloadSections={loadData}
+                onSectionDeleted={async () => {
+                  setActiveCustomSectionId(null);
+                  await loadData();
+                  navigate('home');
+                }}
+                onToast={setToast}
+              />
+            )}
+
             {route === 'contact' && (
               <ContactPage
                 config={config}
@@ -502,9 +576,13 @@ function AppInner() {
                 albumPhotos={albumPhotos}
                 interests={interests}
                 memories={memories}
+                customSections={customSections}
                 tracks={tracks}
                 announcements={announcements}
                 onReload={loadData}
+                onOpenCustomSection={openCustomSection}
+                onAddCustomSection={openAddCustomSection}
+                onEditCustomSection={openEditCustomSection}
                 onToast={setToast}
               />
             )}
@@ -584,7 +662,13 @@ function AppInner() {
       )}
 
       {/* Persistent Music Player (never unmounts across route changes) */}
-      <MusicPlayer tracks={tracks} lang={lang} onToast={setToast} />
+      <MusicPlayer
+        tracks={tracks}
+        lang={lang}
+        isAdmin={isAdmin}
+        onReloadTracks={loadData}
+        onToast={setToast}
+      />
 
       {/* Global Search & Filter Modal */}
       <SearchModal
@@ -611,6 +695,21 @@ function AppInner() {
         interests={interests}
         onClose={() => setQuickEditTarget(null)}
         onSaved={loadData}
+        onToast={setToast}
+      />
+
+      <CustomSectionFormModal
+        open={isAdmin && sectionModalOpen}
+        editing={editingCustomSection}
+        defaultOrder={customSections.length + 1}
+        lang={lang}
+        onClose={() => setSectionModalOpen(false)}
+        onSaved={async (savedId) => {
+          await loadData();
+          if (!editingCustomSection) {
+            openCustomSection(savedId);
+          }
+        }}
         onToast={setToast}
       />
 
