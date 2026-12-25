@@ -163,6 +163,17 @@ export interface MemorySubmission {
   createdAt?: { seconds?: number } | unknown;
 }
 
+export interface MemoryReply {
+  id: string;
+  submissionId: string;
+  displayName: string;
+  isAnonymous: boolean;
+  content: string;
+  isVisible: boolean;
+  createdAt?: { seconds?: number } | unknown;
+  updatedAt?: { seconds?: number } | unknown;
+}
+
 export type ForumPostType = 'post' | 'card' | 'letter';
 export type ForumCardTheme = 'classic' | 'paper' | 'ink';
 
@@ -258,6 +269,7 @@ export const FIELD_LIMITS = {
   messageBody: 1500,
   memorySubName: 60,
   memorySubBody: 1000,
+  memoryReplyBody: 800,
   forumName: 60,
   forumTitle: 140,
   forumBody: 4000,

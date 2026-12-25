@@ -65,6 +65,8 @@ app.post('/api/rate-check', (req: Request, res: Response) => {
       ? checkRateLimit(key, 5, 60_000)
       : action === 'forumComment'
       ? checkRateLimit(key, 6, 45_000)
+      : action === 'memoryReply'
+      ? checkRateLimit(key, 6, 45_000)
       : checkRateLimit(key, 5, 45_000);
 
   if (!allowed) {

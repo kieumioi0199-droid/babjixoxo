@@ -1,28 +1,34 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CornerDownRight,
   Eye,
   EyeOff,
   ImagePlus,
   Lock,
   MapPin,
   MessageSquare,
+  Pencil,
   Pin,
   Plus,
   Send,
   Trash2,
   X,
 } from 'lucide-react';
-import { Language, MemoryItem, MemorySubmission, SiteConfig } from '../types';
+import { FIELD_LIMITS, Language, MemoryItem, MemoryReply, MemorySubmission, SiteConfig } from '../types';
 import { LOCAL_IMAGES } from '../data/defaults';
 import { getLabel } from '../lib/labels';
 import { ResilientImage } from '../components/ResilientImage';
 import { PencilButton } from '../components/admin/PencilButton';
 import { QuickEditTarget } from '../components/admin/InlineEditModal';
 import {
+  addMemoryReply,
   addMemorySubmission,
   compressImageToDataUrl,
+  deleteMemoryReply,
   deleteMemorySubmission,
+  fetchMemoryReplies,
   toggleMemorySubmissionVisibility,
+  updateMemoryReply,
 } from '../lib/store';
 
 interface MemoriesPageProps {
@@ -61,7 +67,33 @@ export function MemoriesPage({
   const [submitting, setSubmitting] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
+  // Replies under each visitor memory submission
+  const [replies, setReplies] = useState<MemoryReply[]>([]);
+  const [openReplies, setOpenReplies] = useState<Record<string, boolean>>({});
+  const [replyDrafts, setReplyDrafts] = useState<
+    Record<string, { name: string; isAnon: boolean; content: string; busy: boolean }>
+  >({});
+  const [confirmDeleteReplyId, setConfirmDeleteReplyId] = useState<string | null>(null);
+  const [editingReply, setEditingReply] = useState<MemoryReply | null>(null);
+  const [editingReplyDraft, setEditingReplyDraft] = useState<{
+    displayName: string;
+    isAnonymous: boolean;
+    content: string;
+    isVisible: boolean;
+  } | null>(null);
+  const [savingReplyEdit, setSavingReplyEdit] = useState(false);
+
   const allowSubmissions = config.allowMemorySubmissions !== false;
+
+  useEffect(() => {
+    let active = true;
+    fetchMemoryReplies(isAdmin).then((list) => {
+      if (active) setReplies(list);
+    });
+    return () => {
+      active = false;
+    };
+  }, [isAdmin]);
 
   const items = useMemo(() => {
     const visible = memories.filter((m) => isAdmin || m.isPublic);
@@ -93,6 +125,30 @@ export function MemoriesPage({
     memories.forEach((m) => map.set(m.id, m.title));
     return map;
   }, [memories]);
+
+  const repliesBySubmission = useMemo(() => {
+    const map = new Map<string, MemoryReply[]>();
+    replies.forEach((r) => {
+      if (!isAdmin && !r.isVisible) return;
+      const arr = map.get(r.submissionId) || [];
+      arr.push(r);
+      map.set(r.submissionId, arr);
+    });
+    return map;
+  }, [replies, isAdmin]);
+
+  const getReplyDraft = (subId: string) =>
+    replyDrafts[subId] || { name: '', isAnon: false, content: '', busy: false };
+
+  const setReplyDraft = (
+    subId: string,
+    patch: Partial<{ name: string; isAnon: boolean; content: string; busy: boolean }>
+  ) => {
+    setReplyDrafts((prev) => ({
+      ...prev,
+      [subId]: { ...getReplyDraft(subId), ...patch },
+    }));
+  };
 
   const scrollToForm = (memoryId = '') => {
     setSelectedMemoryId(memoryId);
@@ -184,10 +240,110 @@ export function MemoriesPage({
     try {
       await deleteMemorySubmission(id);
       onSubmissionsChange((prev) => prev.filter((x) => x.id !== id));
+      setReplies((prev) => prev.filter((r) => r.submissionId !== id));
       onToast('Đã xóa.');
     } catch {
       onToast('Xóa thất bại.');
     }
+  };
+
+  const handleAddReply = async (e: React.FormEvent, subId: string) => {
+    e.preventDefault();
+    const d = getReplyDraft(subId);
+    if (!d.content.trim()) return;
+    setReplyDraft(subId, { busy: true });
+    try {
+      const created = await addMemoryReply({
+        submissionId: subId,
+        displayName: d.isAnon ? '' : d.name,
+        isAnonymous: d.isAnon,
+        content: d.content,
+      });
+      setReplies((prev) => [...prev, created]);
+      setReplyDraft(subId, { content: '', name: d.isAnon ? '' : d.name, busy: false });
+      setOpenReplies((prev) => ({ ...prev, [subId]: true }));
+      onToast(lang === 'vi' ? 'Đã gửi trả lời!' : 'Reply sent!');
+    } catch (err) {
+      setReplyDraft(subId, { busy: false });
+      onToast(err instanceof Error ? err.message : 'Không thể gửi trả lời.');
+    }
+  };
+
+  const handleToggleReplyVisible = async (reply: MemoryReply) => {
+    const next = !reply.isVisible;
+    try {
+      await updateMemoryReply(reply.id, { isVisible: next });
+      setReplies((prev) => prev.map((r) => (r.id === reply.id ? { ...r, isVisible: next } : r)));
+      onToast(next ? 'Đã hiện trả lời.' : 'Đã ẩn trả lời.');
+    } catch {
+      onToast('Không thể cập nhật trạng thái.');
+    }
+  };
+
+  const handleDeleteReply = async (replyId: string) => {
+    if (confirmDeleteReplyId !== replyId) {
+      setConfirmDeleteReplyId(replyId);
+      setTimeout(() => {
+        setConfirmDeleteReplyId((cur) => (cur === replyId ? null : cur));
+      }, 3500);
+      return;
+    }
+    try {
+      await deleteMemoryReply(replyId);
+      setReplies((prev) => prev.filter((r) => r.id !== replyId));
+      setConfirmDeleteReplyId(null);
+      onToast('Đã xóa trả lời.');
+    } catch {
+      onToast('Không thể xóa trả lời.');
+    }
+  };
+
+  const openEditReply = (reply: MemoryReply) => {
+    setEditingReply(reply);
+    setEditingReplyDraft({
+      displayName: reply.displayName,
+      isAnonymous: reply.isAnonymous,
+      content: reply.content,
+      isVisible: reply.isVisible,
+    });
+  };
+
+  const handleSaveReplyEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingReply || !editingReplyDraft) return;
+    if (!editingReplyDraft.content.trim()) {
+      onToast('Nội dung trả lời không được để trống.');
+      return;
+    }
+    setSavingReplyEdit(true);
+    try {
+      await updateMemoryReply(editingReply.id, editingReplyDraft);
+      const cleanName = editingReplyDraft.isAnonymous
+        ? 'Ẩn danh'
+        : editingReplyDraft.displayName.trim() || 'Ẩn danh';
+      setReplies((prev) =>
+        prev.map((r) =>
+          r.id === editingReply.id ? { ...r, ...editingReplyDraft, displayName: cleanName } : r
+        )
+      );
+      setEditingReply(null);
+      setEditingReplyDraft(null);
+      onToast('Đã cập nhật trả lời!');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Không thể lưu chỉnh sửa.');
+    } finally {
+      setSavingReplyEdit(false);
+    }
+  };
+
+  const formatTimestamp = (ts: unknown): string => {
+    const sec = (ts as { seconds?: number })?.seconds;
+    if (!sec) return lang === 'vi' ? 'Vừa xong' : 'Just now';
+    return new Date(sec * 1000).toLocaleDateString(lang === 'vi' ? 'vi-VN' : 'en-US', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    });
   };
 
   const formatSubDate = (sub: MemorySubmission): string => {
@@ -627,6 +783,9 @@ export function MemoriesPage({
                 {visibleSubmissions.map((sub) => {
                   const imgSrc = sub.imageData || sub.imageUrl;
                   const linkedTitle = sub.memoryId ? memoryTitleById.get(sub.memoryId) : '';
+                  const subReplies = repliesBySubmission.get(sub.id) || [];
+                  const isRepliesOpen = openReplies[sub.id] ?? subReplies.length > 0;
+                  const rDraft = getReplyDraft(sub.id);
                   return (
                     <article
                       key={sub.id}
@@ -648,7 +807,7 @@ export function MemoriesPage({
                           />
                         </button>
                       )}
-                      <div className="p-5 flex-1 flex flex-col gap-2.5">
+                      <div className="p-5 flex-1 flex flex-col gap-3">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <p className="text-xs font-semibold text-[#111111] dark:text-[#F5F5F5] truncate">
@@ -686,6 +845,155 @@ export function MemoriesPage({
                             {sub.content}
                           </p>
                         )}
+
+                        {/* Replies toggle */}
+                        <div className="pt-2 border-t border-[#E5E5E5]/80 dark:border-[#2B2B2B]/80 mt-auto">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenReplies((prev) => ({ ...prev, [sub.id]: !isRepliesOpen }))
+                            }
+                            className="inline-flex items-center gap-1.5 text-xs text-[#777777] dark:text-[#A0A0A0] hover:text-[#111111] dark:hover:text-[#F5F5F5] transition-colors"
+                          >
+                            <CornerDownRight className="w-3.5 h-3.5" />
+                            <span>
+                              {subReplies.length > 0
+                                ? lang === 'vi'
+                                  ? `${subReplies.length} trả lời`
+                                  : `${subReplies.length} replies`
+                                : lang === 'vi'
+                                ? 'Trả lời'
+                                : 'Reply'}
+                            </span>
+                          </button>
+                        </div>
+
+                        {/* Threaded replies list + form */}
+                        {isRepliesOpen && (
+                          <div className="space-y-2.5 pl-3 border-l-2 border-[#E5E5E5] dark:border-[#2B2B2B]">
+                            {subReplies.map((rep) => (
+                              <div
+                                key={rep.id}
+                                className={`rounded-xl bg-[#F5F5F5] dark:bg-[#0A0A0A] px-3 py-2 text-xs space-y-1 ${
+                                  !rep.isVisible ? 'opacity-55' : ''
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-semibold text-[#111111] dark:text-[#F5F5F5]">
+                                      {rep.displayName}
+                                    </span>
+                                    <span className="text-[10px] font-mono text-[#777777] dark:text-[#A0A0A0]">
+                                      · {formatTimestamp(rep.createdAt)}
+                                    </span>
+                                    {!rep.isVisible && isAdmin && (
+                                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#EAEAEA] dark:bg-[#2B2B2B] text-[#666666] dark:text-[#CCCCCC]">
+                                        Đã ẩn
+                                      </span>
+                                    )}
+                                  </div>
+                                  {isAdmin && (
+                                    <div className="flex items-center gap-0.5 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => openEditReply(rep)}
+                                        title="Sửa trả lời"
+                                        className="p-1 rounded hover:bg-[#EAEAEA] dark:hover:bg-[#2B2B2B]"
+                                      >
+                                        <Pencil className="w-3 h-3" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleToggleReplyVisible(rep)}
+                                        title={rep.isVisible ? 'Ẩn trả lời' : 'Hiện trả lời'}
+                                        className="p-1 rounded hover:bg-[#EAEAEA] dark:hover:bg-[#2B2B2B]"
+                                      >
+                                        {rep.isVisible ? (
+                                          <EyeOff className="w-3 h-3" />
+                                        ) : (
+                                          <Eye className="w-3 h-3" />
+                                        )}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteReply(rep.id)}
+                                        title="Xóa trả lời"
+                                        className={`inline-flex items-center gap-0.5 px-1 py-1 rounded ${
+                                          confirmDeleteReplyId === rep.id
+                                            ? 'bg-red-600 text-white'
+                                            : 'hover:bg-[#EAEAEA] dark:hover:bg-[#2B2B2B]'
+                                        }`}
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                        {confirmDeleteReplyId === rep.id && <span>Xóa?</span>}
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                                <p className="text-xs leading-relaxed whitespace-pre-wrap text-[#111111]/90 dark:text-[#F5F5F5]/90">
+                                  {rep.content}
+                                </p>
+                              </div>
+                            ))}
+
+                            {(allowSubmissions || isAdmin) && (sub.isVisible || isAdmin) && (
+                              <form
+                                onSubmit={(e) => handleAddReply(e, sub.id)}
+                                className="space-y-1.5 pt-0.5"
+                              >
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <input
+                                    disabled={rDraft.isAnon}
+                                    maxLength={FIELD_LIMITS.memorySubName}
+                                    value={rDraft.isAnon ? '' : rDraft.name}
+                                    onChange={(e) => setReplyDraft(sub.id, { name: e.target.value })}
+                                    placeholder={
+                                      rDraft.isAnon
+                                        ? lang === 'vi'
+                                          ? 'Ẩn danh'
+                                          : 'Anonymous'
+                                        : lang === 'vi'
+                                        ? 'Tên (trống = Ẩn danh)'
+                                        : 'Name (blank = Anon)'
+                                    }
+                                    className="px-2.5 py-1.5 text-[11px] rounded-lg border border-[#E5E5E5] dark:border-[#2B2B2B] bg-[#FFFFFF] dark:bg-[#0A0A0A] flex-1 min-w-[120px] disabled:opacity-55 focus:outline-none"
+                                  />
+                                  <label className="inline-flex items-center gap-1 text-[11px] text-[#777777] dark:text-[#A0A0A0] cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={rDraft.isAnon}
+                                      onChange={(e) =>
+                                        setReplyDraft(sub.id, { isAnon: e.target.checked })
+                                      }
+                                    />
+                                    <span>{lang === 'vi' ? 'Ẩn danh' : 'Anon'}</span>
+                                  </label>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    maxLength={FIELD_LIMITS.memoryReplyBody}
+                                    value={rDraft.content}
+                                    onChange={(e) =>
+                                      setReplyDraft(sub.id, { content: e.target.value })
+                                    }
+                                    placeholder={
+                                      lang === 'vi' ? 'Viết trả lời…' : 'Write a reply…'
+                                    }
+                                    className="flex-1 min-w-0 px-2.5 py-1.5 text-[11px] rounded-lg border border-[#E5E5E5] dark:border-[#2B2B2B] bg-[#FFFFFF] dark:bg-[#0A0A0A] focus:outline-none"
+                                  />
+                                  <button
+                                    type="submit"
+                                    disabled={rDraft.busy || !rDraft.content.trim()}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-medium rounded-lg bg-[#111111] text-[#FFFFFF] dark:bg-[#F5F5F5] dark:text-[#111111] disabled:opacity-50"
+                                  >
+                                    <Send className="w-3 h-3" />
+                                    <span>{lang === 'vi' ? 'Gửi' : 'Send'}</span>
+                                  </button>
+                                </div>
+                              </form>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </article>
                   );
@@ -716,6 +1024,97 @@ export function MemoriesPage({
             alt="Preview"
             className="max-h-[85vh] max-w-full rounded-xl object-contain"
           />
+        </div>
+      )}
+
+      {/* Admin Edit Reply Modal */}
+      {editingReply && editingReplyDraft && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setEditingReply(null)}
+        >
+          <form
+            onSubmit={handleSaveReplyEdit}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-[#E5E5E5] dark:border-[#2B2B2B] bg-[#FFFFFF] dark:bg-[#111111] p-6 space-y-4 editorial-shadow"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-editorial text-2xl">Chỉnh sửa trả lời</h3>
+              <button
+                type="button"
+                onClick={() => setEditingReply(null)}
+                className="p-1.5 rounded-lg hover:bg-[#EAEAEA] dark:hover:bg-[#222222]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs text-[#777777] dark:text-[#A0A0A0] mb-1">Tên hiển thị</label>
+              <input
+                className={inputCls}
+                disabled={editingReplyDraft.isAnonymous}
+                maxLength={FIELD_LIMITS.memorySubName}
+                value={editingReplyDraft.isAnonymous ? 'Ẩn danh' : editingReplyDraft.displayName}
+                onChange={(e) =>
+                  setEditingReplyDraft({ ...editingReplyDraft, displayName: e.target.value })
+                }
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs text-[#777777] dark:text-[#A0A0A0] mb-1">Nội dung</label>
+              <textarea
+                rows={3}
+                className={inputCls}
+                maxLength={FIELD_LIMITS.memoryReplyBody}
+                value={editingReplyDraft.content}
+                onChange={(e) =>
+                  setEditingReplyDraft({ ...editingReplyDraft, content: e.target.value })
+                }
+              />
+            </div>
+
+            <div className="flex items-center gap-4 text-xs">
+              <label className="inline-flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={editingReplyDraft.isAnonymous}
+                  onChange={(e) =>
+                    setEditingReplyDraft({ ...editingReplyDraft, isAnonymous: e.target.checked })
+                  }
+                />
+                <span>Ẩn danh</span>
+              </label>
+              <label className="inline-flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={editingReplyDraft.isVisible}
+                  onChange={(e) =>
+                    setEditingReplyDraft({ ...editingReplyDraft, isVisible: e.target.checked })
+                  }
+                />
+                <span>Hiển thị</span>
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-[#E5E5E5] dark:border-[#2B2B2B]">
+              <button
+                type="button"
+                onClick={() => setEditingReply(null)}
+                className="px-4 py-2 text-xs font-medium rounded-xl border border-[#E5E5E5] dark:border-[#2B2B2B]"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={savingReplyEdit}
+                className="px-5 py-2 text-xs font-medium rounded-xl bg-[#111111] text-white dark:bg-[#F5F5F5] dark:text-[#111111] disabled:opacity-50"
+              >
+                {savingReplyEdit ? 'Đang lưu…' : 'Lưu thay đổi'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

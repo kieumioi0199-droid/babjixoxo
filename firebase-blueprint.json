@@ -289,6 +289,21 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["postId", "displayName", "isAnonymous", "content", "isVisible", "createdAt", "updatedAt"]
+    },
+    "MemoryReply": {
+      "title": "MemoryReply",
+      "description": "Visitor or admin reply under a memory submission comment/photo (named or anonymous).",
+      "type": "object",
+      "properties": {
+        "submissionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "isAnonymous": { "type": "boolean" },
+        "content": { "type": "string", "minLength": 1, "maxLength": 800 },
+        "isVisible": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["submissionId", "displayName", "isAnonymous", "content", "isVisible", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -359,6 +374,10 @@
     "/forumComments/{commentId}": {
       "schema": { "$ref": "ForumComment" },
       "description": "Comments on forum posts with admin moderation controls."
+    },
+    "/memoryReplies/{replyId}": {
+      "schema": { "$ref": "MemoryReply" },
+      "description": "Replies under visitor submissions in the Memories section."
     }
   }
 }

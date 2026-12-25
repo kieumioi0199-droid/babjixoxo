@@ -31,6 +31,7 @@ import {
   InterestItem,
   JournalPost,
   MemoryItem,
+  MemoryReply,
   MemorySubmission,
   MusicTrack,
   SiteConfig,
@@ -1531,5 +1532,116 @@ export async function deleteForumComment(id: string): Promise<void> {
     await deleteDoc(doc(db, 'forumComments', id));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `forumComments/${id}`);
+  }
+}
+
+// ---------- Memory Replies (under Memory Submissions) ----------
+export async function fetchMemoryReplies(isAdmin: boolean): Promise<MemoryReply[]> {
+  try {
+    const q = isAdmin
+      ? query(collection(db, 'memoryReplies'), orderBy('createdAt', 'asc'), limit(200))
+      : query(collection(db, 'memoryReplies'), where('isVisible', '==', true), limit(200));
+    const snap = await getDocs(q);
+    const items = snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<MemoryReply, 'id'>),
+    }));
+    items.sort((a, b) => {
+      const sa = (a.createdAt as { seconds?: number })?.seconds ?? 0;
+      const sb = (b.createdAt as { seconds?: number })?.seconds ?? 0;
+      return sa - sb;
+    });
+    return items;
+  } catch (err) {
+    console.warn('Could not load memoryReplies:', err);
+    return [];
+  }
+}
+
+export async function addMemoryReply(input: {
+  submissionId: string;
+  displayName?: string;
+  isAnonymous: boolean;
+  content: string;
+}): Promise<MemoryReply> {
+  const rateRes = await fetch('/api/rate-check', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'memoryReply' }),
+  });
+  if (rateRes.status === 429) {
+    const d = await rateRes.json();
+    throw new Error(d.error || 'Bạn gửi trả lời quá nhanh. Vui lòng chờ một lát.');
+  }
+
+  const cleanContent = clamp(input.content, FIELD_LIMITS.memoryReplyBody);
+  if (!cleanContent) {
+    throw new Error('Vui lòng nhập nội dung trả lời.');
+  }
+  const isAnon = Boolean(input.isAnonymous || !input.displayName?.trim());
+  const displayName = isAnon
+    ? 'Ẩn danh'
+    : clamp(input.displayName, FIELD_LIMITS.memorySubName) || 'Ẩn danh';
+  const id = safeId('mrep');
+
+  const payload = {
+    submissionId: input.submissionId,
+    displayName,
+    isAnonymous: isAnon,
+    content: cleanContent,
+    isVisible: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'memoryReplies', id), payload);
+    const nowSec = Math.floor(Date.now() / 1000);
+    return {
+      ...payload,
+      id,
+      createdAt: { seconds: nowSec },
+      updatedAt: { seconds: nowSec },
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `memoryReplies/${id}`);
+  }
+}
+
+export async function updateMemoryReply(
+  id: string,
+  patch: Partial<{
+    displayName: string;
+    isAnonymous: boolean;
+    content: string;
+    isVisible: boolean;
+  }>
+): Promise<void> {
+  const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (patch.isAnonymous !== undefined) payload.isAnonymous = Boolean(patch.isAnonymous);
+  if (patch.displayName !== undefined) {
+    payload.displayName = patch.isAnonymous
+      ? 'Ẩn danh'
+      : clamp(patch.displayName, FIELD_LIMITS.memorySubName) || 'Ẩn danh';
+  }
+  if (patch.content !== undefined) {
+    const clean = clamp(patch.content, FIELD_LIMITS.memoryReplyBody);
+    if (!clean) throw new Error('Nội dung trả lời không được để trống.');
+    payload.content = clean;
+  }
+  if (patch.isVisible !== undefined) payload.isVisible = Boolean(patch.isVisible);
+
+  try {
+    await updateDoc(doc(db, 'memoryReplies', id), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `memoryReplies/${id}`);
+  }
+}
+
+export async function deleteMemoryReply(id: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'memoryReplies', id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `memoryReplies/${id}`);
   }
 }
