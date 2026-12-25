@@ -1,0 +1,6 @@
+{
+  "name": "babjxoxo",
+  "description": "Personal monochrome editorial website of ha khanh chang (kur0mij.w) — journal, photo gallery, interests, memories timeline, persistent music player, and admin studio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,652 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net — default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isHexKey(k) {
+      return k is string && k.size() == 64 && k.matches('^[a-f0-9]{64}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerified() && request.auth.token.email == 'kieumioi0199@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        isBootstrapAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function optStr(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function optBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isValidStringList(listVal, maxItems) {
+      return listVal is list
+        && listVal.size() <= maxItems
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 60));
+    }
+
+    // Validation Blueprints
+    function isValidSiteConfig(data) {
+      return data.keys().hasAll(['siteName', 'displayName', 'username', 'homeTitle', 'updatedAt'])
+        && data.keys().hasOnly([
+          'siteName', 'displayName', 'username', 'homeTitle', 'shortIntro', 'quote', 'greeting',
+          'footerClosing', 'copyrightName', 'journalSectionName', 'journalSectionDesc',
+          'avatarUrl', 'coverUrl', 'homeImageUrl',
+          'instagramUrl', 'instagramLabel', 'instagramVisible',
+          'pinterestUrl', 'pinterestLabel', 'pinterestVisible',
+          'discordUrl', 'discordLabel', 'discordVisible',
+          'allowComments', 'allowMessages', 'allowMemorySubmissions', 'allowForumPosts', 'customLabelsJson', 'defaultTheme', 'defaultLanguage', 'updatedAt'
+        ])
+        && data.siteName is string && data.siteName.size() >= 1 && data.siteName.size() <= 60
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 60
+        && data.homeTitle is string && data.homeTitle.size() >= 1 && data.homeTitle.size() <= 120
+        && optStr(data, 'shortIntro', 400)
+        && optStr(data, 'quote', 300)
+        && optStr(data, 'greeting', 120)
+        && optStr(data, 'footerClosing', 120)
+        && optStr(data, 'copyrightName', 120)
+        && optStr(data, 'journalSectionName', 80)
+        && optStr(data, 'journalSectionDesc', 240)
+        && optStr(data, 'avatarUrl', 1000)
+        && optStr(data, 'coverUrl', 1000)
+        && optStr(data, 'homeImageUrl', 1000)
+        && optStr(data, 'instagramUrl', 500)
+        && optStr(data, 'instagramLabel', 60)
+        && optBool(data, 'instagramVisible')
+        && optStr(data, 'pinterestUrl', 500)
+        && optStr(data, 'pinterestLabel', 60)
+        && optBool(data, 'pinterestVisible')
+        && optStr(data, 'discordUrl', 500)
+        && optStr(data, 'discordLabel', 60)
+        && optBool(data, 'discordVisible')
+        && optBool(data, 'allowComments')
+        && optBool(data, 'allowMessages')
+        && optBool(data, 'allowMemorySubmissions')
+        && optBool(data, 'allowForumPosts')
+        && optStr(data, 'customLabelsJson', 12000)
+        && (!('defaultTheme' in data) || data.defaultTheme in ['light', 'dark'])
+        && (!('defaultLanguage' in data) || data.defaultLanguage in ['vi', 'en'])
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAboutItem(data) {
+      return data.keys().hasAll(['title', 'content', 'order', 'isVisible', 'isSensitive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'content', 'category', 'imageUrl', 'order', 'isVisible', 'isSensitive', 'createdAt', 'updatedAt'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 2000
+        && optStr(data, 'category', 60)
+        && optStr(data, 'imageUrl', 1000)
+        && data.order is number && data.order >= 0 && data.order <= 10000
+        && data.isVisible is bool
+        && data.isSensitive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidJournalPost(data) {
+      return data.keys().hasAll([
+          'title', 'content', 'category', 'tags', 'dateStr',
+          'isPinned', 'isPublic', 'likesCount', 'viewsCount', 'authorId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'excerpt', 'content', 'category', 'tags', 'imageUrl', 'dateStr',
+          'isPinned', 'isPublic', 'likesCount', 'viewsCount', 'authorId', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && optStr(data, 'excerpt', 400)
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 20000
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && isValidStringList(data.tags, 10)
+        && optStr(data, 'imageUrl', 1000)
+        && data.dateStr is string && data.dateStr.size() >= 1 && data.dateStr.size() <= 40
+        && data.isPinned is bool
+        && data.isPublic is bool
+        && data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 10000000
+        && data.viewsCount is int && data.viewsCount >= 0 && data.viewsCount <= 10000000
+        && data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAlbum(data) {
+      return data.keys().hasAll(['title', 'category', 'isPublic', 'isFeatured', 'isPasswordProtected', 'order', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'title', 'description', 'category', 'coverUrl', 'dateStr',
+          'isPublic', 'isFeatured', 'isPasswordProtected', 'passwordSalt', 'order', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && optStr(data, 'description', 500)
+        && data.category is string && data.category.size() <= 60
+        && optStr(data, 'coverUrl', 1000)
+        && optStr(data, 'dateStr', 40)
+        && data.isPublic is bool
+        && data.isFeatured is bool
+        && data.isPasswordProtected is bool
+        && optStr(data, 'passwordSalt', 128)
+        && data.order is number && data.order >= 0 && data.order <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAlbumPhoto(data) {
+      return data.keys().hasAll(['albumId', 'url', 'order', 'isFeatured', 'isPublic', 'createdAt'])
+        && data.keys().hasOnly(['albumId', 'url', 'caption', 'dateStr', 'order', 'isFeatured', 'isPublic', 'createdAt'])
+        && isValidId(data.albumId)
+        && data.url is string && data.url.size() >= 1 && data.url.size() <= 1000
+        && optStr(data, 'caption', 400)
+        && optStr(data, 'dateStr', 40)
+        && data.order is number && data.order >= 0 && data.order <= 10000
+        && data.isFeatured is bool
+        && data.isPublic is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAlbumVault(data) {
+      return data.keys().hasAll(['albumId', 'photosJson', 'updatedAt'])
+        && data.keys().hasOnly(['albumId', 'photosJson', 'updatedAt'])
+        && isValidId(data.albumId)
+        && data.photosJson is string && data.photosJson.size() <= 100000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInterest(data) {
+      return data.keys().hasAll(['category', 'title', 'tags', 'order', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['category', 'title', 'subtitle', 'description', 'imageUrl', 'linkUrl', 'tags', 'order', 'createdAt', 'updatedAt'])
+        && data.category in ['music', 'movies', 'books', 'art', 'games', 'places', 'curiosities', 'other']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && optStr(data, 'subtitle', 140)
+        && optStr(data, 'description', 1200)
+        && optStr(data, 'imageUrl', 1000)
+        && optStr(data, 'linkUrl', 600)
+        && isValidStringList(data.tags, 8)
+        && data.order is number && data.order >= 0 && data.order <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemory(data) {
+      return data.keys().hasAll(['title', 'dateStr', 'isPinned', 'isPublic', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'description', 'dateStr', 'location', 'imageUrl', 'isPinned', 'isPublic', 'createdAt', 'updatedAt'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && optStr(data, 'description', 2000)
+        && data.dateStr is string && data.dateStr.size() >= 1 && data.dateStr.size() <= 40
+        && optStr(data, 'location', 120)
+        && optStr(data, 'imageUrl', 1000)
+        && data.isPinned is bool
+        && data.isPublic is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTrack(data) {
+      return data.keys().hasAll(['title', 'sourceUrl', 'platform', 'order', 'createdAt'])
+        && data.keys().hasOnly(['title', 'artist', 'sourceUrl', 'platform', 'coverUrl', 'order', 'createdAt'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && optStr(data, 'artist', 120)
+        && data.sourceUrl is string && data.sourceUrl.size() >= 1 && data.sourceUrl.size() <= 800
+        && data.platform in ['soundcloud', 'youtube', 'spotify', 'audio']
+        && optStr(data, 'coverUrl', 1000)
+        && data.order is number && data.order >= 0 && data.order <= 10000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll(['title', 'content', 'dateStr', 'isPinned', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'content', 'dateStr', 'isPinned', 'isActive', 'expiresAtStr', 'createdAt', 'updatedAt'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 1000
+        && data.dateStr is string && data.dateStr.size() >= 1 && data.dateStr.size() <= 40
+        && data.isPinned is bool
+        && data.isActive is bool
+        && optStr(data, 'expiresAtStr', 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidComment(data) {
+      return data.keys().hasAll(['postId', 'displayName', 'content', 'createdAt'])
+        && data.keys().hasOnly(['postId', 'displayName', 'content', 'createdAt'])
+        && isValidId(data.postId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 600
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasAll(['name', 'message', 'isRead', 'createdAt'])
+        && data.keys().hasOnly(['name', 'contact', 'message', 'isRead', 'createdAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && optStr(data, 'contact', 160)
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 1500
+        && data.isRead is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMemorySubmission(data) {
+      return data.keys().hasAll(['displayName', 'isAnonymous', 'isVisible', 'createdAt'])
+        && data.keys().hasOnly(['memoryId', 'displayName', 'isAnonymous', 'content', 'imageUrl', 'imageData', 'isVisible', 'createdAt'])
+        && (!('memoryId' in data) || data.memoryId == '' || isValidId(data.memoryId))
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.isAnonymous is bool
+        && optStr(data, 'content', 1000)
+        && (!('imageUrl' in data) || data.imageUrl == '' || (data.imageUrl is string && data.imageUrl.size() <= 1000 && data.imageUrl.matches('^https?://.*$')))
+        && (!('imageData' in data) || data.imageData == '' || (data.imageData is string && data.imageData.size() <= 250000 && data.imageData.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')))
+        && (
+          (('content' in data) && data.content.size() >= 1) ||
+          (('imageUrl' in data) && data.imageUrl.size() >= 1) ||
+          (('imageData' in data) && data.imageData.size() >= 1)
+        )
+        && data.isVisible is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAnalyticsDaily(data) {
+      return data.keys().hasAll(['dateKey', 'views', 'homeViews', 'updatedAt'])
+        && data.keys().hasOnly(['dateKey', 'views', 'homeViews', 'updatedAt'])
+        && data.dateKey is string && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.views is int && data.views >= 0 && data.views <= 100000000
+        && data.homeViews is int && data.homeViews >= 0 && data.homeViews <= 100000000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminMember(data) {
+      return data.keys().hasAll(['email', 'addedAt'])
+        && data.keys().hasOnly(['email', 'addedAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+        && data.addedAt is timestamp;
+    }
+
+    function isValidForumPost(data) {
+      return data.keys().hasAll([
+          'postType', 'displayName', 'isAnonymous', 'isPrivateToAdmin',
+          'isVisible', 'isPinned', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'postType', 'title', 'content', 'displayName', 'isAnonymous',
+          'imageUrl', 'imageData', 'cardTheme', 'isPrivateToAdmin',
+          'isVisible', 'isPinned', 'createdAt', 'updatedAt'
+        ])
+        && data.postType in ['post', 'card', 'letter']
+        && optStr(data, 'title', 140)
+        && optStr(data, 'content', 4000)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.isAnonymous is bool
+        && (!('imageUrl' in data) || data.imageUrl == '' || (data.imageUrl is string && data.imageUrl.size() <= 1000 && data.imageUrl.matches('^https?://.*$')))
+        && (!('imageData' in data) || data.imageData == '' || (data.imageData is string && data.imageData.size() <= 250000 && data.imageData.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')))
+        && (!('cardTheme' in data) || data.cardTheme in ['classic', 'paper', 'ink'])
+        && (
+          (('content' in data) && data.content.size() >= 1) ||
+          (('imageUrl' in data) && data.imageUrl.size() >= 1) ||
+          (('imageData' in data) && data.imageData.size() >= 1)
+        )
+        && data.isPrivateToAdmin is bool
+        && data.isVisible is bool
+        && data.isPinned is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidForumComment(data) {
+      return data.keys().hasAll([
+          'postId', 'displayName', 'isAnonymous', 'content',
+          'isVisible', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'postId', 'displayName', 'isAnonymous', 'content',
+          'isVisible', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.postId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.isAnonymous is bool
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 1000
+        && data.isVisible is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Connection test document (read-only health ping)
+    match /test/connection {
+      allow get: if true;
+      allow write: if false;
+    }
+
+    // Admin registry
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isAdmin() && isValidAdminMember(incoming()) && incoming().addedAt == request.time;
+      allow update: if isValidId(uid) && isAdmin() && isValidAdminMember(incoming()) && incoming().addedAt == existing().addedAt;
+      allow delete: if isValidId(uid) && isBootstrapAdmin();
+    }
+
+    // Global Site Config (main)
+    match /siteConfig/{docId} {
+      allow get: if isValidId(docId) && docId == 'main';
+      allow list: if false;
+      allow create: if isValidId(docId) && docId == 'main' && isAdmin()
+        && isValidSiteConfig(incoming()) && incoming().updatedAt == request.time;
+      allow update: if isValidId(docId) && docId == 'main' && isAdmin()
+        && isValidSiteConfig(incoming()) && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'siteName', 'displayName', 'username', 'homeTitle', 'shortIntro', 'quote', 'greeting',
+          'footerClosing', 'copyrightName', 'journalSectionName', 'journalSectionDesc',
+          'avatarUrl', 'coverUrl', 'homeImageUrl',
+          'instagramUrl', 'instagramLabel', 'instagramVisible',
+          'pinterestUrl', 'pinterestLabel', 'pinterestVisible',
+          'discordUrl', 'discordLabel', 'discordVisible',
+          'allowComments', 'allowMessages', 'allowMemorySubmissions', 'allowForumPosts', 'customLabelsJson', 'defaultTheme', 'defaultLanguage', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // About Items
+    match /aboutItems/{itemId} {
+      allow get: if isValidId(itemId) && (isAdmin() || (resource != null && existing().isVisible == true));
+      allow list: if existing().isVisible == true || isAdmin();
+      allow create: if isValidId(itemId) && isAdmin() && isValidAboutItem(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(itemId) && isAdmin() && isValidAboutItem(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'content', 'category', 'imageUrl', 'order', 'isVisible', 'isSensitive', 'updatedAt'
+        ]);
+      allow delete: if isValidId(itemId) && isAdmin();
+    }
+
+    // Journal Posts
+    match /journalPosts/{postId} {
+      allow get: if isValidId(postId) && (isAdmin() || (resource != null && existing().isPublic == true));
+      allow list: if existing().isPublic == true || isAdmin();
+      allow create: if isValidId(postId) && isAdmin() && isValidJournalPost(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(postId) && isValidJournalPost(incoming()) && (
+        (
+          isAdmin()
+          && incoming().authorId == existing().authorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'excerpt', 'content', 'category', 'tags', 'imageUrl', 'dateStr',
+            'isPinned', 'isPublic', 'likesCount', 'viewsCount', 'updatedAt'
+          ])
+        ) || (
+          existing().isPublic == true
+          && incoming().diff(existing()).affectedKeys().hasOnly(['viewsCount'])
+          && incoming().viewsCount == existing().viewsCount + 1
+        ) || (
+          existing().isPublic == true
+          && incoming().diff(existing()).affectedKeys().hasOnly(['likesCount'])
+          && (incoming().likesCount == existing().likesCount + 1 || incoming().likesCount == existing().likesCount - 1)
+        )
+      );
+      allow delete: if isValidId(postId) && isAdmin();
+    }
+
+    // Albums
+    match /albums/{albumId} {
+      allow get: if isValidId(albumId) && (isAdmin() || (resource != null && existing().isPublic == true));
+      allow list: if existing().isPublic == true || isAdmin();
+      allow create: if isValidId(albumId) && isAdmin() && isValidAlbum(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(albumId) && isAdmin() && isValidAlbum(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'category', 'coverUrl', 'dateStr',
+          'isPublic', 'isFeatured', 'isPasswordProtected', 'passwordSalt', 'order', 'updatedAt'
+        ]);
+      allow delete: if isValidId(albumId) && isAdmin();
+
+      // Password-protected vault subcollection — list strictly forbidden
+      match /vault/{unlockKey} {
+        allow get: if isValidId(albumId) && isHexKey(unlockKey);
+        allow list: if false;
+        allow create: if isValidId(albumId) && isHexKey(unlockKey) && isAdmin()
+          && isValidAlbumVault(incoming())
+          && incoming().albumId == albumId
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(albumId) && isHexKey(unlockKey) && isAdmin()
+          && isValidAlbumVault(incoming())
+          && incoming().albumId == albumId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['photosJson', 'updatedAt']);
+        allow delete: if isValidId(albumId) && isHexKey(unlockKey) && isAdmin();
+      }
+    }
+
+    // Public album photos (unprotected albums only for non-admins)
+    match /albumPhotos/{photoId} {
+      allow get: if isValidId(photoId) && (isAdmin() || (resource != null && existing().isPublic == true));
+      allow list: if existing().isPublic == true || isAdmin();
+      allow create: if isValidId(photoId) && isAdmin() && isValidAlbumPhoto(incoming())
+        && exists(/databases/$(database)/documents/albums/$(incoming().albumId))
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(photoId) && isAdmin() && isValidAlbumPhoto(incoming())
+        && incoming().albumId == existing().albumId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['url', 'caption', 'dateStr', 'order', 'isFeatured', 'isPublic']);
+      allow delete: if isValidId(photoId) && isAdmin();
+    }
+
+    // Interests
+    match /interests/{interestId} {
+      allow get: if isValidId(interestId);
+      allow list: if true;
+      allow create: if isValidId(interestId) && isAdmin() && isValidInterest(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(interestId) && isAdmin() && isValidInterest(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'category', 'title', 'subtitle', 'description', 'imageUrl', 'linkUrl', 'tags', 'order', 'updatedAt'
+        ]);
+      allow delete: if isValidId(interestId) && isAdmin();
+    }
+
+    // Memories Timeline
+    match /memories/{memoryId} {
+      allow get: if isValidId(memoryId) && (isAdmin() || (resource != null && existing().isPublic == true));
+      allow list: if existing().isPublic == true || isAdmin();
+      allow create: if isValidId(memoryId) && isAdmin() && isValidMemory(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(memoryId) && isAdmin() && isValidMemory(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'dateStr', 'location', 'imageUrl', 'isPinned', 'isPublic', 'updatedAt'
+        ]);
+      allow delete: if isValidId(memoryId) && isAdmin();
+    }
+
+    // Visitor Memory Submissions (public create/read visible, admin moderate/delete)
+    match /memorySubmissions/{submissionId} {
+      allow get: if isValidId(submissionId) && (isAdmin() || (resource != null && existing().isVisible == true));
+      allow list: if existing().isVisible == true || isAdmin();
+      allow create: if isValidId(submissionId) && isValidMemorySubmission(incoming())
+        && incoming().isVisible == true
+        && incoming().createdAt == request.time
+        && (
+          !exists(/databases/$(database)/documents/siteConfig/main) ||
+          get(/databases/$(database)/documents/siteConfig/main).data.allowMemorySubmissions != false
+        );
+      allow update: if isValidId(submissionId) && isAdmin() && isValidMemorySubmission(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isVisible']);
+      allow delete: if isValidId(submissionId) && isAdmin();
+    }
+
+    // Music Tracks
+    match /tracks/{trackId} {
+      allow get: if isValidId(trackId);
+      allow list: if true;
+      allow create: if isValidId(trackId) && isAdmin() && isValidTrack(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(trackId) && isAdmin() && isValidTrack(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'artist', 'sourceUrl', 'platform', 'coverUrl', 'order']);
+      allow delete: if isValidId(trackId) && isAdmin();
+    }
+
+    // Announcements
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && (isAdmin() || (resource != null && existing().isActive == true));
+      allow list: if existing().isActive == true || isAdmin();
+      allow create: if isValidId(announcementId) && isAdmin() && isValidAnnouncement(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(announcementId) && isAdmin() && isValidAnnouncement(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'dateStr', 'isPinned', 'isActive', 'expiresAtStr', 'updatedAt']);
+      allow delete: if isValidId(announcementId) && isAdmin();
+    }
+
+    // Visitor Comments (public read/create on public posts, admin delete)
+    match /comments/{commentId} {
+      allow get: if isValidId(commentId);
+      allow list: if true;
+      allow create: if isValidId(commentId) && isValidComment(incoming())
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/journalPosts/$(incoming().postId))
+        && get(/databases/$(database)/documents/journalPosts/$(incoming().postId)).data.isPublic == true
+        && (
+          !exists(/databases/$(database)/documents/siteConfig/main) ||
+          get(/databases/$(database)/documents/siteConfig/main).data.allowComments != false
+        );
+      allow update: if false;
+      allow delete: if isValidId(commentId) && isAdmin();
+    }
+
+    // Private Visitor Messages (PII isolated: public create only, admin read/update/delete)
+    match /messages/{messageId} {
+      allow get: if isValidId(messageId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(messageId) && isValidMessage(incoming())
+        && incoming().isRead == false
+        && incoming().createdAt == request.time
+        && (
+          !exists(/databases/$(database)/documents/siteConfig/main) ||
+          get(/databases/$(database)/documents/siteConfig/main).data.allowMessages != false
+        );
+      allow update: if isValidId(messageId) && isAdmin() && isValidMessage(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().name == existing().name
+        && incoming().message == existing().message
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+      allow delete: if isValidId(messageId) && isAdmin();
+    }
+
+    // Daily Analytics (admin read; visitors can only increment counters by +1)
+    match /analyticsDaily/{dateKey} {
+      allow get: if isValidId(dateKey) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(dateKey) && dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isValidAnalyticsDaily(incoming())
+        && incoming().dateKey == dateKey
+        && incoming().views == 1
+        && (incoming().homeViews == 0 || incoming().homeViews == 1)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(dateKey) && dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isValidAnalyticsDaily(incoming())
+        && incoming().dateKey == existing().dateKey
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['views', 'homeViews', 'updatedAt'])
+        && incoming().views == existing().views + 1
+        && (incoming().homeViews == existing().homeViews || incoming().homeViews == existing().homeViews + 1);
+      allow delete: if isValidId(dateKey) && isAdmin();
+    }
+
+    // Community Forum Posts (posts, greeting cards, and letters to admin)
+    match /forumPosts/{postId} {
+      allow get: if isValidId(postId) && (
+        isAdmin() ||
+        (resource != null && existing().isVisible == true && existing().isPrivateToAdmin == false)
+      );
+      allow list: if isAdmin() || (existing().isVisible == true && existing().isPrivateToAdmin == false);
+      allow create: if isValidId(postId) && isValidForumPost(incoming())
+        && incoming().isVisible == true
+        && incoming().isPinned == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          !exists(/databases/$(database)/documents/siteConfig/main) ||
+          get(/databases/$(database)/documents/siteConfig/main).data.allowForumPosts != false
+        );
+      allow update: if isValidId(postId) && isAdmin() && isValidForumPost(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'postType', 'title', 'content', 'displayName', 'isAnonymous',
+          'imageUrl', 'imageData', 'cardTheme', 'isPrivateToAdmin',
+          'isVisible', 'isPinned', 'updatedAt'
+        ]);
+      allow delete: if isValidId(postId) && isAdmin();
+    }
+
+    // Community Forum Comments (named/anonymous on public visible posts; admin full moderation)
+    match /forumComments/{commentId} {
+      allow get: if isValidId(commentId) && (
+        isAdmin() ||
+        (resource != null && existing().isVisible == true)
+      );
+      allow list: if isAdmin() || existing().isVisible == true;
+      allow create: if isValidId(commentId) && isValidForumComment(incoming())
+        && incoming().isVisible == true
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/forumPosts/$(incoming().postId))
+        && (
+          isAdmin() || (
+            get(/databases/$(database)/documents/forumPosts/$(incoming().postId)).data.isVisible == true &&
+            get(/databases/$(database)/documents/forumPosts/$(incoming().postId)).data.isPrivateToAdmin == false &&
+            (
+              !exists(/databases/$(database)/documents/siteConfig/main) ||
+              get(/databases/$(database)/documents/siteConfig/main).data.allowForumPosts != false
+            )
+          )
+        );
+      allow update: if isValidId(commentId) && isAdmin() && isValidForumComment(incoming())
+        && incoming().postId == existing().postId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'isAnonymous', 'content', 'isVisible', 'updatedAt'
+        ]);
+      allow delete: if isValidId(commentId) && isAdmin();
+    }
+  }
+}

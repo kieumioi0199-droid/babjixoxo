@@ -1,0 +1,364 @@
+{
+  "entities": {
+    "SiteConfig": {
+      "title": "SiteConfig",
+      "description": "Global personal website configuration and hero metadata managed by admin.",
+      "type": "object",
+      "properties": {
+        "siteName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "homeTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "shortIntro": { "type": "string", "maxLength": 400 },
+        "quote": { "type": "string", "maxLength": 300 },
+        "greeting": { "type": "string", "maxLength": 120 },
+        "footerClosing": { "type": "string", "maxLength": 120 },
+        "copyrightName": { "type": "string", "maxLength": 120 },
+        "journalSectionName": { "type": "string", "maxLength": 80 },
+        "journalSectionDesc": { "type": "string", "maxLength": 240 },
+        "avatarUrl": { "type": "string", "maxLength": 1000 },
+        "coverUrl": { "type": "string", "maxLength": 1000 },
+        "homeImageUrl": { "type": "string", "maxLength": 1000 },
+        "instagramUrl": { "type": "string", "maxLength": 500 },
+        "instagramLabel": { "type": "string", "maxLength": 60 },
+        "instagramVisible": { "type": "boolean" },
+        "pinterestUrl": { "type": "string", "maxLength": 500 },
+        "pinterestLabel": { "type": "string", "maxLength": 60 },
+        "pinterestVisible": { "type": "boolean" },
+        "discordUrl": { "type": "string", "maxLength": 500 },
+        "discordLabel": { "type": "string", "maxLength": 60 },
+        "discordVisible": { "type": "boolean" },
+        "allowComments": { "type": "boolean" },
+        "allowMessages": { "type": "boolean" },
+        "allowMemorySubmissions": { "type": "boolean" },
+        "allowForumPosts": { "type": "boolean" },
+        "customLabelsJson": { "type": "string", "maxLength": 12000 },
+        "defaultTheme": { "type": "string", "enum": ["light", "dark"] },
+        "defaultLanguage": { "type": "string", "enum": ["vi", "en"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["siteName", "displayName", "username", "homeTitle", "updatedAt"]
+    },
+    "AboutItem": {
+      "title": "AboutItem",
+      "description": "Personal biography card shown in the About Me section.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "category": { "type": "string", "maxLength": 60 },
+        "imageUrl": { "type": "string", "maxLength": 1000 },
+        "order": { "type": "number" },
+        "isVisible": { "type": "boolean" },
+        "isSensitive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "content", "order", "isVisible", "isSensitive", "createdAt", "updatedAt"]
+    },
+    "JournalPost": {
+      "title": "JournalPost",
+      "description": "Personal journal essay, thought, or story.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "excerpt": { "type": "string", "maxLength": 400 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 20000 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "tags": { "type": "array", "description": "Up to 10 tags" },
+        "imageUrl": { "type": "string", "maxLength": 1000 },
+        "dateStr": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "isPinned": { "type": "boolean" },
+        "isPublic": { "type": "boolean" },
+        "likesCount": { "type": "number" },
+        "viewsCount": { "type": "number" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "content", "category", "tags", "dateStr", "isPinned", "isPublic", "likesCount", "viewsCount", "authorId", "createdAt", "updatedAt"]
+    },
+    "Album": {
+      "title": "Album",
+      "description": "Photo gallery album metadata (supports public, private, or scrypt-gated vault).",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 500 },
+        "category": { "type": "string", "maxLength": 60 },
+        "coverUrl": { "type": "string", "maxLength": 1000 },
+        "dateStr": { "type": "string", "maxLength": 40 },
+        "isPublic": { "type": "boolean" },
+        "isFeatured": { "type": "boolean" },
+        "isPasswordProtected": { "type": "boolean" },
+        "passwordSalt": { "type": "string", "maxLength": 128 },
+        "order": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "isPublic", "isFeatured", "isPasswordProtected", "order", "createdAt", "updatedAt"]
+    },
+    "AlbumPhoto": {
+      "title": "AlbumPhoto",
+      "description": "Individual photo belonging to a public/unprotected album.",
+      "type": "object",
+      "properties": {
+        "albumId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "url": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "caption": { "type": "string", "maxLength": 400 },
+        "dateStr": { "type": "string", "maxLength": 40 },
+        "order": { "type": "number" },
+        "isFeatured": { "type": "boolean" },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["albumId", "url", "order", "isFeatured", "isPublic", "createdAt"]
+    },
+    "AlbumVault": {
+      "title": "AlbumVault",
+      "description": "Password-protected album photos stored under document ID equal to scrypt(passcode, salt) hex.",
+      "type": "object",
+      "properties": {
+        "albumId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "photosJson": { "type": "string", "maxLength": 100000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["albumId", "photosJson", "updatedAt"]
+    },
+    "Interest": {
+      "title": "Interest",
+      "description": "Personal interest item across music, movies, books, art, games, places, curiosities, or other.",
+      "type": "object",
+      "properties": {
+        "category": { "type": "string", "enum": ["music", "movies", "books", "art", "games", "places", "curiosities", "other"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "subtitle": { "type": "string", "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 1200 },
+        "imageUrl": { "type": "string", "maxLength": 1000 },
+        "linkUrl": { "type": "string", "maxLength": 600 },
+        "tags": { "type": "array", "description": "Up to 8 tags" },
+        "order": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["category", "title", "tags", "order", "createdAt", "updatedAt"]
+    },
+    "Memory": {
+      "title": "Memory",
+      "description": "Personal milestone or cherished memory displayed on the timeline.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "dateStr": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "location": { "type": "string", "maxLength": 120 },
+        "imageUrl": { "type": "string", "maxLength": 1000 },
+        "isPinned": { "type": "boolean" },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "dateStr", "isPinned", "isPublic", "createdAt", "updatedAt"]
+    },
+    "MemorySubmission": {
+      "title": "MemorySubmission",
+      "description": "Public visitor photo and/or comment submitted to the Memories section (named or anonymous).",
+      "type": "object",
+      "properties": {
+        "memoryId": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "isAnonymous": { "type": "boolean" },
+        "content": { "type": "string", "maxLength": 1000 },
+        "imageUrl": { "type": "string", "maxLength": 1000 },
+        "imageData": { "type": "string", "maxLength": 250000 },
+        "isVisible": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["displayName", "isAnonymous", "isVisible", "createdAt"]
+    },
+    "Track": {
+      "title": "Track",
+      "description": "Default music player track managed by admin.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "artist": { "type": "string", "maxLength": 120 },
+        "sourceUrl": { "type": "string", "minLength": 1, "maxLength": 800 },
+        "platform": { "type": "string", "enum": ["soundcloud", "youtube", "spotify", "audio"] },
+        "coverUrl": { "type": "string", "maxLength": 1000 },
+        "order": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "sourceUrl", "platform", "order", "createdAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Top-banner scrolling announcement item.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "dateStr": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "isPinned": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "expiresAtStr": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "content", "dateStr", "isPinned", "isActive", "createdAt", "updatedAt"]
+    },
+    "Comment": {
+      "title": "Comment",
+      "description": "Public visitor comment attached to a public journal post.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "displayName", "content", "createdAt"]
+    },
+    "VisitorMessage": {
+      "title": "VisitorMessage",
+      "description": "Private visitor contact message readable only by admin.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "contact": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "message", "isRead", "createdAt"]
+    },
+    "AnalyticsDaily": {
+      "title": "AnalyticsDaily",
+      "description": "Daily aggregate page view counters readable only by admin.",
+      "type": "object",
+      "properties": {
+        "dateKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "views": { "type": "number" },
+        "homeViews": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["dateKey", "views", "homeViews", "updatedAt"]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Allowlisted admin UID document.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 180 },
+        "addedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "addedAt"]
+    },
+    "ForumPost": {
+      "title": "ForumPost",
+      "description": "Community forum post, greeting card, or letter to admin with optional image attachment.",
+      "type": "object",
+      "properties": {
+        "postType": { "type": "string", "enum": ["post", "card", "letter"] },
+        "title": { "type": "string", "maxLength": 140 },
+        "content": { "type": "string", "maxLength": 4000 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "isAnonymous": { "type": "boolean" },
+        "imageUrl": { "type": "string", "maxLength": 1000 },
+        "imageData": { "type": "string", "maxLength": 250000 },
+        "cardTheme": { "type": "string", "enum": ["classic", "paper", "ink"] },
+        "isPrivateToAdmin": { "type": "boolean" },
+        "isVisible": { "type": "boolean" },
+        "isPinned": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postType", "displayName", "isAnonymous", "isPrivateToAdmin", "isVisible", "isPinned", "createdAt", "updatedAt"]
+    },
+    "ForumComment": {
+      "title": "ForumComment",
+      "description": "Visitor or admin comment attached to a forum post (named or anonymous).",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "isAnonymous": { "type": "boolean" },
+        "content": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "isVisible": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "displayName", "isAnonymous", "content", "isVisible", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/siteConfig/{docId}": {
+      "schema": { "$ref": "SiteConfig" },
+      "description": "Global site settings document (id: main)."
+    },
+    "/aboutItems/{itemId}": {
+      "schema": { "$ref": "AboutItem" },
+      "description": "About Me cards."
+    },
+    "/journalPosts/{postId}": {
+      "schema": { "$ref": "JournalPost" },
+      "description": "Personal journal entries."
+    },
+    "/albums/{albumId}": {
+      "schema": { "$ref": "Album" },
+      "description": "Photo gallery albums."
+    },
+    "/albumPhotos/{photoId}": {
+      "schema": { "$ref": "AlbumPhoto" },
+      "description": "Photos inside public, unprotected albums."
+    },
+    "/albums/{albumId}/vault/{unlockKey}": {
+      "schema": { "$ref": "AlbumVault" },
+      "description": "Password-protected album photos keyed by scrypt(passcode, salt)."
+    },
+    "/interests/{interestId}": {
+      "schema": { "$ref": "Interest" },
+      "description": "Personal interests catalog."
+    },
+    "/memories/{memoryId}": {
+      "schema": { "$ref": "Memory" },
+      "description": "Timeline memories."
+    },
+    "/memorySubmissions/{submissionId}": {
+      "schema": { "$ref": "MemorySubmission" },
+      "description": "Visitor-submitted photos and notes in the Memories section."
+    },
+    "/tracks/{trackId}": {
+      "schema": { "$ref": "Track" },
+      "description": "Default music playlist tracks."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "Announcement" },
+      "description": "Scrolling top announcements."
+    },
+    "/comments/{commentId}": {
+      "schema": { "$ref": "Comment" },
+      "description": "Visitor comments on public journal posts."
+    },
+    "/messages/{messageId}": {
+      "schema": { "$ref": "VisitorMessage" },
+      "description": "Private messages sent through the contact form."
+    },
+    "/analyticsDaily/{dateKey}": {
+      "schema": { "$ref": "AnalyticsDaily" },
+      "description": "Daily visit statistics."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "AdminMember" },
+      "description": "Admin authorization registry."
+    },
+    "/forumPosts/{postId}": {
+      "schema": { "$ref": "ForumPost" },
+      "description": "Community forum posts, greeting cards, and letters to admin."
+    },
+    "/forumComments/{commentId}": {
+      "schema": { "$ref": "ForumComment" },
+      "description": "Comments on forum posts with admin moderation controls."
+    }
+  }
+}
